@@ -1,27 +1,17 @@
-// Door unit firmware (SCRUM-58). Polls the backend for Lock and Unlock
-// commands, runs them through ostium_core, and reports one event per command.
-// It also checks decoded QR credentials on the door, unlocks for a valid one,
-// and reports the result (SCRUM-38). docs/firmware/lock-command-v0.md and
-// docs/firmware/qr-access-v0.md define the behavior.
-
+// Cumulative Ostium integration test. LED BENCH ONLY.
 #include <Arduino.h>
-#include <esp_system.h>
 #include <ostium_core.h>
-#include <WiFi.h>
 #include <string>
-
+#include "access_panel.h"
 #include "board_adapters.h"
 #include "board_config.h"
-#include "access_panel.h"
-
 #if __has_include("secrets.h")
 #include "secrets.h"
 #else
-#warning "include/secrets.h not found; building with the placeholders in secrets.example.h"
 #include "secrets.example.h"
 #endif
 
-// A secrets.h from before SCRUM-38 has no QR settings, so QR access stays off.
+// Same fallback as the production main.cpp.
 #ifndef OSTIUM_UNIT_ID
 #define OSTIUM_UNIT_ID ""
 #endif
@@ -29,58 +19,36 @@
 #define OSTIUM_QR_PUBLIC_KEY ""
 #endif
 
-namespace
-{
+// Same bench GPIO and polarity as Stage 18.
+board::GpioLockOutput integrationLockOutput(14, true);
+board::EspOneShotTimer integrationRelockTimer;
+ostium::LockController lockController(integrationLockOutput, integrationRelockTimer, OSTIUM_UNLOCK_MS);
+board::SerialLog serialLog;
+board::MillisClock deviceClock;
+ostium::EventOutbox outbox(serialLog);
+ostium::CommandProcessor processor(OSTIUM_DEVICE_ID, lockController, outbox, deviceClock, serialLog);
+ostium::PollScheduler scheduler;
+ostium::ServerClock serverClock(serialLog);
+ostium::EventOutbox qrOutbox(serialLog, ostium::ReportKind::Qr);
+ostium::QrAccess qrAccess(lockController, qrOutbox, serverClock, deviceClock, serialLog);
+board::BackendClient backend(OSTIUM_API_ROOT, OSTIUM_DEVICE_ID,
+                             OSTIUM_DEVICE_TOKEN, OSTIUM_ROOT_CA, serialLog);
+ostium::ReportScheduler reports(qrOutbox, backend.qrEvents(), outbox, backend);
+board::WifiLink wifi(OSTIUM_WIFI_SSID, OSTIUM_WIFI_PASSWORD,
+                     OSTIUM_WIFI_RETRY_MS, serialLog);
 
-  board::SerialLog serialLog;
-  board::MillisClock deviceClock;
-  board::GpioLockOutput lockOutput(OSTIUM_LOCK_PIN, OSTIUM_LOCK_ACTIVE_HIGH);
-  board::EspOneShotTimer relockTimer;
-  ostium::LockController lockController(
-      lockOutput, relockTimer, OSTIUM_UNLOCK_MS);
-  ostium::EventOutbox outbox(serialLog);
-  ostium::CommandProcessor processor(
-      OSTIUM_DEVICE_ID, lockController, outbox, deviceClock, serialLog);
-  ostium::PollScheduler scheduler;
+board::AccessPanel accessPanel;
+board::CameraScanSource cameraScans;
 
-  // QR reports have their own queue, so they never evict a command event.
-  ostium::EventOutbox qrOutbox(serialLog, ostium::ReportKind::Qr);
-  ostium::ServerClock serverClock(serialLog);
-  ostium::QrAccess qrAccess(
-      lockController, qrOutbox, serverClock, deviceClock, serialLog);
-
-  board::BackendClient backend(
-      OSTIUM_API_ROOT,
-      OSTIUM_DEVICE_ID,
-      OSTIUM_DEVICE_TOKEN,
-      OSTIUM_ROOT_CA,
-      serialLog);
-
-  // One report post per loop pass across both queues, QR reports first, taking
-  // turns with command events while QR posts keep failing (R14, Q19).
-  ostium::ReportScheduler reports(
-      qrOutbox, backend.qrEvents(), outbox, backend);
-
-  board::WifiLink wifi(
-      OSTIUM_WIFI_SSID,
-      OSTIUM_WIFI_PASSWORD,
-      OSTIUM_WIFI_RETRY_MS,
-      serialLog);
-
-  // Access panel
-  board::AccessPanel accessPanel;
-
-  bool backendReady = false;
-
-  constexpr uint32_t kNetworkCheckIntervalMs = 60000;
-  uint32_t nextNetworkCheckMs = 0;
-
+static bool panelReady = false;
 #ifdef OSTIUM_BENCH_TOOLS
-  board::SerialScanSource serialScans(Serial, serialLog);
+board::SerialScanSource serialScans(Serial, serialLog);
 #endif
-
-  ostium::QrSettings qrSettings()
-  {
+static bool backendReady = false;
+static constexpr uint32_t kNetworkCheckIntervalMs = 60000;
+static uint32_t nextNetworkCheckMs = 0;
+static ostium::QrSettings qrSettings()
+{
     ostium::QrSettings settings;
     settings.unitId = OSTIUM_UNIT_ID;
     settings.publicKey = OSTIUM_QR_PUBLIC_KEY;
@@ -91,142 +59,72 @@ namespace
     settings.allowTestKey = true;
 #endif
     return settings;
-  }
-
-  // Hands waiting decoded QR codes to QrAccess (Q1). Only the bench serial
-  // input feeds it so far. The camera still runs AccessPanel's own fixed-code
-  // check until a camera scan source adds:
-  // ostium::drainScans(cameraScans, qrAccess);
-  void pumpScans()
-  {
-#ifdef OSTIUM_BENCH_TOOLS
-    ostium::drainScans(serialScans, qrAccess);
-#endif
-  }
-
-} // namespace
+}
 
 void setup()
 {
-  // R1: Write the locked level before anything else starts.
-  lockController.begin();
-
+    // Production-style initial locked output. LED bench only.
+    lockController.begin();
 #ifdef OSTIUM_BENCH_TOOLS
-  // Must come before Serial.begin.
-  Serial.setRxBufferSize(OSTIUM_SERIAL_RX_BUFFER);
+    Serial.setRxBufferSize(OSTIUM_SERIAL_RX_BUFFER);
 #endif
-  Serial.begin(OSTIUM_SERIAL_BAUD);
+    Serial.begin(115200);
+    Serial.println("[OSTIUM] Stage 36 - Optional bench serial scan input");
+    if (!integrationRelockTimer.begin())
+    {
+        Serial.println("[TEST] Relock timer init failed; LED grants disabled");
+    }
+    // Run the production verifier self-test before accepting signed scans.
+    qrAccess.begin(qrSettings());
+    serialLog.write("[TEST] Signed QR decisions enabled; use only test credentials");
+    backendReady = backend.begin();
+    serialLog.write(backendReady ? "[TEST] Backend configuration OK (production polling)"
+                                 : "[TEST] Backend configuration failed");
+    wifi.begin();
+    panelReady = accessPanel.begin();
+    serialLog.write(panelReady ? "[TEST] Access panel ready" : "[TEST] Access panel initialization failed");
+    // Reassert locked output after camera/sensor initialization.
+    lockController.lock();
+    nextNetworkCheckMs = millis() + kNetworkCheckIntervalMs;
+    serialLog.write("[TEST] Board clock and logger ready");
+}
 
-  serialLog.write(
-      "door unit " + std::string(OSTIUM_DEVICE_ID) +
-      " starting, locked, reset reason " +
-      std::to_string(static_cast<int>(esp_reset_reason())));
-
-  if (!relockTimer.begin())
-  {
-    serialLog.write(
-        "ERROR: couldn't create the relock timer; every unlock will be refused");
-  }
-  else
-  {
-    serialLog.write("Relock timer initialized");
-  }
-
-  // Runs the Ed25519 self-test on this stack, checks the QR settings, and logs
-  // "QR access on" or "QR access off". The stack line after it covers the
-  // verifier's stack use.
-  qrAccess.begin(qrSettings());
-  serialLog.write(
-      "loop stack: " + std::to_string(uxTaskGetStackHighWaterMark(nullptr)) +
-      " bytes never used");
+static void pumpScans()
+{
+    if (!panelReady)
+        return;
+    ostium::drainScans(cameraScans, qrAccess, 4, &accessPanel);
 #ifdef OSTIUM_BENCH_TOOLS
-  serialLog.write(
-      "bench build: send 'qr <token>' on Serial to scan a QR payload");
+    ostium::drainScans(serialScans, qrAccess, 4, &accessPanel);
 #endif
-
-  serialLog.write("Initializing backend configuration");
-  backendReady = backend.begin();
-
-  if (backendReady)
-  {
-    serialLog.write("Backend configuration OK");
-  }
-  else
-  {
-    serialLog.write(
-        "ERROR: backend configuration failed; API polling disabled");
-  }
-
-  serialLog.write("Initializing Wi-Fi");
-  wifi.begin();
-
-  // Access Panel Initialization
-  if (!accessPanel.begin())
-  {
-    serialLog.write(
-        "ERROR: access panel initialization failed");
-  }
-  else
-  {
-    serialLog.write("Access panel initialized");
-  }
-
-  nextNetworkCheckMs = millis() + kNetworkCheckIntervalMs;
-
-  serialLog.write("Ostium Core startup complete");
 }
 
 void loop()
 {
-  const uint32_t nowMs = deviceClock.nowMs();
-
-  serverClock.tick(nowMs);
-  wifi.maintain(nowMs);
-
-  // Access panel update
-  accessPanel.update(nowMs);
-
-  // QR code processing
-  const board::AccessResult qrResult = accessPanel.processQr();
-
-  if (qrResult == board::AccessResult::Granted)
-  {
-    serialLog.write(
-        "QR: ACCESS GRANTED");
-  }
-  else if (qrResult == board::AccessResult::Denied)
-  {
-    serialLog.write(
-        "QR: ACCESS DENIED");
-  }
-
-  // Signed QR codes work offline while the server clock is known.
-  pumpScans();
-
-  // Check internet reachability periodically while Wi-Fi is connected.
-  // This is diagnostic only; it does not change lock state.
-  if (wifi.connected() &&
-      ostium::reached(nowMs, nextNetworkCheckMs))
-  {
-    serialLog.write("NET: periodic connectivity check starting");
-    wifi.checkInternet();
-    nextNetworkCheckMs = deviceClock.nowMs() +
-                         kNetworkCheckIntervalMs;
-  }
-
-  if (backendReady && wifi.connected())
-  {
-    if (scheduler.due(deviceClock.nowMs()))
+    const uint32_t nowMs = deviceClock.nowMs();
+    serverClock.tick(nowMs);
+    wifi.maintain(nowMs);
+    if (panelReady)
     {
-      ostium::runPoll(backend, deviceClock, scheduler, processor, &serverClock);
-      // Decide the scans that waited during the poll before the report post.
-      pumpScans();
+        accessPanel.update(nowMs);
+        pumpScans();
     }
-
-    // At most one report post per pass, so a slow post never holds up the
-    // next poll for long, and neither queue can starve the other (R14, Q19).
-    reports.serviceOne(deviceClock);
-  }
-
-  delay(10);
+    if (wifi.connected() && ostium::reached(nowMs, nextNetworkCheckMs))
+    {
+        serialLog.write("NET: periodic connectivity check starting");
+        wifi.checkInternet();
+        nextNetworkCheckMs = deviceClock.nowMs() + kNetworkCheckIntervalMs;
+    }
+    if (backendReady && wifi.connected())
+    {
+        if (scheduler.due(deviceClock.nowMs()))
+        {
+            // Real command execution: isolated test backend and LED only.
+            ostium::runPoll(backend, deviceClock, scheduler, processor, &serverClock);
+            // Process scans queued during a blocking poll before the report post.
+            pumpScans();
+        }
+        reports.serviceOne(deviceClock);
+    }
+    delay(10);
 }

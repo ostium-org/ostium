@@ -53,14 +53,14 @@ QRCodeReaderSetupErr ESP32QRCodeReader::setup()
   cameraConfig.xclk_freq_hz = 10000000;
   cameraConfig.pixel_format = PIXFORMAT_GRAYSCALE;
 
-  //cameraConfig.frame_size = FRAMESIZE_VGA;
+  // cameraConfig.frame_size = FRAMESIZE_VGA;
   cameraConfig.frame_size = frameSize;
   cameraConfig.jpeg_quality = 15;
   cameraConfig.fb_count = 1;
 
 #if defined(CAMERA_MODEL_ESP_EYE)
   pinMode(13, INPUT_PULLUP);
-  pinMode(14, INPUT_PULLUP);
+  // pinMode(14, INPUT_PULLUP); Removed for the LockController
 #endif
 
   // camera init
@@ -199,7 +199,9 @@ void qrCodeDetectTask(void *taskData)
       quirc_extract(q, i, &code);
       err = quirc_decode(&code, &data);
 
-      struct QRCodeData qrCodeData;
+      // Initialize the QR result and record its decoding time.
+      struct QRCodeData qrCodeData = {};
+      qrCodeData.decodedAtMs = millis();
 
       if (err)
       {
@@ -242,7 +244,7 @@ void qrCodeDetectTask(void *taskData)
       }
     }
 
-    //Serial.printf("finish recoginize\r\n");
+    // Serial.printf("finish recoginize\r\n");
     esp_camera_fb_return(fb);
     fb = NULL;
     image = NULL;

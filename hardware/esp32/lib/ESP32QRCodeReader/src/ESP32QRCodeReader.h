@@ -27,6 +27,7 @@ struct QRCodeData
   int dataType;
   uint8_t payload[1024];
   int payloadLen;
+  uint32_t decodedAtMs;
 };
 
 class ESP32QRCodeReader
