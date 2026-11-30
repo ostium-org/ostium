@@ -12,6 +12,8 @@
 #include <math.h>
 #include <string.h>
 
+#include <esp_heap_caps.h>
+
 // ==================================================
 // CONFIGURATION
 // ==================================================
@@ -89,7 +91,7 @@ namespace board
 
         ESP32QRCodeReader reader(
             cameraPins,
-            FRAMESIZE_QVGA);
+            FRAMESIZE_QVGA); // Higer resolution to help with new QR code
 
         // --------------------------------------------------
         // MODULE STATE
@@ -367,6 +369,37 @@ namespace board
             writeLCDMessage(line1, line2);
         }
 
+        void printMemoryStats(const char *stage)
+        {
+            constexpr uint32_t internalCaps =
+                MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
+
+            Serial.printf("\n========== MEMORY: %s ==========\n", stage);
+
+            Serial.printf("Free heap:              %u bytes\n",
+                          ESP.getFreeHeap());
+
+            Serial.printf("Minimum free heap:      %u bytes\n",
+                          ESP.getMinFreeHeap());
+
+            Serial.printf("Free internal RAM:      %u bytes\n",
+                          heap_caps_get_free_size(internalCaps));
+
+            Serial.printf("Largest internal block: %u bytes\n",
+                          heap_caps_get_largest_free_block(internalCaps));
+
+            Serial.printf("Free DMA memory:        %u bytes\n",
+                          heap_caps_get_free_size(MALLOC_CAP_DMA));
+
+            Serial.printf("Total PSRAM:            %u bytes\n",
+                          ESP.getPsramSize());
+
+            Serial.printf("Free PSRAM:             %u bytes\n",
+                          ESP.getFreePsram());
+
+            Serial.println("========================================");
+        }
+
     } // anonymous namespace
 
     // ==================================================
@@ -397,7 +430,9 @@ namespace board
         Serial.printf("Free PSRAM before camera: %u\n",
                       ESP.getFreePsram());
 
+        printMemoryStats("Before camera setup");
         QRCodeReaderSetupErr result = reader.setup();
+        printMemoryStats("After camera setup");
 
         Serial.printf("Camera setup returned: %d\n",
                       (int)result);
@@ -424,11 +459,20 @@ namespace board
 
         if (sensor != nullptr)
         {
-            sensor->set_hmirror(sensor, 1);
-            sensor->set_vflip(sensor, 0);
+            sensor->set_hmirror(sensor, 0);
+            sensor->set_vflip(sensor, 1);
         }
 
         Serial.println("Camera initialized.");
+        Serial.println("[TEST] Skipping LCD and sensor initialization");
+
+        delay(2000);
+
+        reader.beginOnCore(1);
+
+        initialized = true;
+
+        return true;
 
         // ----------------------------------------------
         // 2. Initialize LED.
@@ -491,9 +535,15 @@ namespace board
         // 5. Start QR decoder task.
         // ----------------------------------------------
 
+        printMemoryStats("Before decoder task.");
+
         Serial.println("Starting QR decoder task.");
 
         reader.beginOnCore(1);
+
+        delay(1500);
+
+        printMemoryStats("After decoder task");
 
         initialized = true;
 
@@ -713,6 +763,19 @@ namespace board
             Serial.printf(
                 "[CAMERA] Payload length: %u bytes\n",
                 static_cast<unsigned int>(decode.payloadLen));
+
+            if (!decode.valid)
+            {
+                Serial.printf(
+                    "[CAMERA] Actual decoder error: %.*s\n",
+                    static_cast<int>(
+                        strnlen(
+                            reinterpret_cast<const char *>(decode.payload),
+                            sizeof(decode.payload))),
+                    reinterpret_cast<const char *>(decode.payload));
+
+                continue;
+            }
 
             if (ostium::scanFromCameraDecode(
                     decode.valid,

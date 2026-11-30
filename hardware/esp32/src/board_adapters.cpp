@@ -4,6 +4,7 @@
 
 #include <utility>
 
+#include <esp_heap_caps.h>
 namespace board
 {
   namespace
@@ -288,6 +289,14 @@ namespace board
     http_.addHeader("Authorization", authorization_);
 
     int status;
+
+    Serial.printf(
+        "[HTTP MEMORY] Internal: %u | Largest: %u | PSRAM: %u\n",
+        heap_caps_get_free_size(
+            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        heap_caps_get_largest_free_block(
+            MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+        ESP.getFreePsram());
 
     if (requestBody != nullptr)
     {

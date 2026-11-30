@@ -159,7 +159,11 @@ void setup()
   }
 
   serialLog.write("Initializing Wi-Fi");
-  wifi.begin();
+  // wifi.begin();
+
+  // Debug tests
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);
 
   // Access Panel Initialization
   if (!accessPanel.begin())
@@ -188,10 +192,10 @@ void loop()
   const uint32_t nowMs = deviceClock.nowMs();
 
   serverClock.tick(nowMs);
-  wifi.maintain(nowMs);
+  // wifi.maintain(nowMs); TEMPORARILY DISABLED
 
   // Access panel update
-  accessPanel.update(nowMs);
+  // accessPanel.update(nowMs);
 
   // Signed QR codes, from the camera (and Serial in the bench build). They
   // work offline while the server clock is known. QrAccess logs each decision.
