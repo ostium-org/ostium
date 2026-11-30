@@ -1,60 +1,46 @@
-
-#include "access_panel.h"
+// BASELINE TEST FILE
 
 #include <Arduino.h>
+#include "access_panel.h"
+#include <ostium_core.h>
 #include <esp_camera.h>
 #include <ESP32QRCodeReader.h>
 #include <LiquidCrystal.h>
 #include <DHT.h>
-
-#include "board_config.h"
-
 #include <math.h>
 #include <string.h>
 
-#include <esp_heap_caps.h>
-
-// ==================================================
-// CONFIGURATION
-// ==================================================
-
 namespace board
 {
-
     namespace
     {
 
-        // --------------------------------------------------
-        // PIN CONFIGURATION
-        // --------------------------------------------------
+// ==================================================
+// PIN CONFIGURATION
+// ==================================================
 
-        constexpr int DHT_PIN = 19;
-        constexpr int SOUND_PIN = 1;
-        constexpr int LED_PIN = 14;
+// DHT11
+#define DHTPIN 19
+#define DHTTYPE DHT11
 
-        // There's no lock relay yet, so the LED on GPIO 14 stands in for it:
-        // it's the lock output, OSTIUM_LOCK_PIN. While LED_PIN is that pin,
-        // only LockController drives it, so the LED lights for exactly each
-        // unlock. The panel's own LED patterns stay off, so a denial never
-        // flashes the "lock" open and a grant never relocks it early. The
-        // camera reader must not set up that pin either: its ESP-EYE pull-up
-        // workaround did, so it's removed from ESP32QRCodeReader::setup().
-        constexpr bool kPanelDrivesLed = LED_PIN != OSTIUM_LOCK_PIN;
+// KY-037 analog output
+#define SOUND_ANALOG_PIN 1
 
-        constexpr int LCD_RS = 2;
-        constexpr int LCD_EN = 41;
-        constexpr int LCD_D4 = 42;
-        constexpr int LCD_D5 = 47;
-        constexpr int LCD_D6 = 21;
-        constexpr int LCD_D7 = 20;
+// Active-high LED (with series resistor)
+#define LED_PIN 14
 
-        constexpr uint32_t SENSOR_INTERVAL_MS = 2000;
-        constexpr uint32_t DISPLAY_INTERVAL_MS = 500;
-        constexpr uint32_t QR_MESSAGE_MS = 3000;
+// LCD1602: RS, E, D4, D5, D6, D7
+#define LCD_RS 2
+#define LCD_EN 41
+#define LCD_D4 42
+#define LCD_D5 47
+#define LCD_D6 21
+#define LCD_D7 20
 
-        // --------------------------------------------------
-        // CAMERA CONFIGURATION
-        // --------------------------------------------------
+        // ==================================================
+        // CAMERA PIN MAPPING: FREENOVE ESP32-S3 WROOM
+        // These are the pins from your working camera test.
+        // ==================================================
 
         CameraPins cameraPins = {
             -1, // PWDN
@@ -75,754 +61,418 @@ namespace board
             13  // PCLK
         };
 
-        // --------------------------------------------------
-        // HARDWARE OBJECTS
-        // --------------------------------------------------
+        // ==================================================
+        // SENSOR AND LCD OBJECTS
+        // ==================================================
 
-        DHT dht(DHT_PIN, DHT11);
+        DHT dht(DHTPIN, DHTTYPE);
 
-        LiquidCrystal lcd(
-            LCD_RS,
-            LCD_EN,
-            LCD_D4,
-            LCD_D5,
-            LCD_D6,
-            LCD_D7);
+        // Stage 1: construct the LCD before setup(), as in the newer AccessPanel.
+        LiquidCrystal lcd(LCD_RS, LCD_EN, LCD_D4, LCD_D5, LCD_D6, LCD_D7);
 
-        ESP32QRCodeReader reader(
-            cameraPins,
-            FRAMESIZE_QVGA); // Higer resolution to help with new QR code
+        // Stage 11: match AccessPanel's DHT -> LCD -> QR reader construction order.
+        ESP32QRCodeReader reader(cameraPins, FRAMESIZE_QVGA);
 
-        // --------------------------------------------------
-        // MODULE STATE
-        // --------------------------------------------------
+        // ==================================================
+        // SOUND RMS CONFIGURATION
+        // ==================================================
+
+#define SAMPLE_WINDOW_MS 50
 
         bool initialized = false;
-
-        uint32_t lastSensorRead = 0;
-        uint32_t lastDisplayUpdate = 0;
-
-        PanelTelemetry currentTelemetry;
-
-        // --------------------------------------------------
-        // LCD MESSAGE STATE
-        // --------------------------------------------------
-
-        bool messageActive = false;
-        uint32_t messageUntil = 0;
-
-        void writeLCDMessage(
-            const char *line1,
-            const char *line2)
-        {
-            char row1[17] = {};
-            char row2[17] = {};
-
-            snprintf(row1, sizeof(row1), "%-16.16s",
-                     line1 ? line1 : "");
-
-            snprintf(row2, sizeof(row2), "%-16.16s",
-                     line2 ? line2 : "");
-
-            lcd.setCursor(0, 0);
-            lcd.print(row1);
-
-            lcd.setCursor(0, 1);
-            lcd.print(row2);
-        }
-
-        void showTimedMessage(
-            const char *line1,
-            const char *line2,
-            uint32_t durationMs)
-        {
-            writeLCDMessage(line1, line2);
-
-            messageActive = true;
-            messageUntil = millis() + durationMs;
-        }
-
-        // --------------------------------------------------
-        // LED STATE
-        // --------------------------------------------------
-
-        bool ledState = false;
-        bool ledPatternActive = false;
-
-        uint8_t ledFlashesRemaining = 0;
-
-        uint32_t ledNextTransition = 0;
-        uint32_t ledOnInterval = 0;
-        uint32_t ledOffInterval = 0;
-
-        void setLed(bool state)
-        {
-            ledState = state;
-
-            if (!kPanelDrivesLed)
-            {
-                return;
-            }
-
-            digitalWrite(LED_PIN, state ? HIGH : LOW);
-        }
-
-        void startLedPattern(
-            uint32_t nowMs,
-            uint8_t flashes,
-            uint32_t onMs,
-            uint32_t offMs)
-        {
-            if (flashes == 0)
-            {
-                setLed(false);
-                ledPatternActive = false;
-                return;
-            }
-
-            ledPatternActive = true;
-            ledFlashesRemaining = flashes;
-
-            ledOnInterval = onMs;
-            ledOffInterval = offMs;
-
-            setLed(true);
-
-            ledNextTransition = nowMs + ledOnInterval;
-        }
-
-        void updateLed(uint32_t nowMs)
-        {
-            if (!ledPatternActive)
-            {
-                return;
-            }
-
-            if (static_cast<int32_t>(
-                    nowMs - ledNextTransition) < 0)
-            {
-                return;
-            }
-
-            if (ledState)
-            {
-                // Finish the current flash.
-                setLed(false);
-
-                if (ledFlashesRemaining > 0)
-                {
-                    ledFlashesRemaining--;
-                }
-
-                if (ledFlashesRemaining == 0)
-                {
-                    ledPatternActive = false;
-                    return;
-                }
-
-                ledNextTransition = nowMs + ledOffInterval;
-            }
-            else
-            {
-                // Start the next flash.
-                setLed(true);
-
-                ledNextTransition = nowMs + ledOnInterval;
-            }
-        }
-
-        // --------------------------------------------------
-        // SOUND RMS
-        // Non-blocking sampling
-        // --------------------------------------------------
-
-        constexpr uint32_t SAMPLE_WINDOW_MS = 50;
-
-        uint32_t soundWindowStart = 0;
-
-        uint32_t soundSampleCount = 0;
-
-        double soundSum = 0.0;
-        double soundSumSquares = 0.0;
-
+        PanelTelemetry currentTelemetry{}; // Initialized in begin(), before scanning.
         uint16_t soundDiagnosticMin = 4095;
         uint16_t soundDiagnosticMax = 0;
-
         double soundDiagnosticSum = 0.0;
         uint32_t soundDiagnosticCount = 0;
-
-        uint16_t soundWindowMin = 4095;
-        uint16_t soundWindowMax = 0;
-        double soundWindowMean = 0.0;
-
         bool dhtLastReadValid = false;
         uint32_t dhtLastSuccessMs = 0;
 
+        // Stage 07: non-blocking sound accumulator, as in AccessPanel.
+        uint32_t soundWindowStart = 0;
+        uint32_t soundSampleCount = 0;
+        double soundSum = 0.0;
+        double soundSumSquares = 0.0;
+
+        // ==================================================
+        // SENSOR VALUES AND TIMERS
+        // ==================================================
+
+        unsigned long lastSensorRead = 0;
+        unsigned long lastDisplayUpdate = 0;
+
+        const unsigned long SENSOR_INTERVAL_MS = 2000;
+        const unsigned long DISPLAY_INTERVAL_MS = 500;
+
+        // Stage 09: timed LCD message state (access delays still blocking).
+        bool messageActive = false;
+        uint32_t messageUntil = 0;
+
+        // ==================================================
+        // SOUND RMS CALCULATOR
+        // ==================================================
+
+        // One sample per loop; non-blocking RMS.
         void updateSound(uint32_t nowMs)
         {
-            const uint16_t reading = analogRead(SOUND_PIN);
-
-            // Collect readings for the longer diagnostic window.
+            const uint16_t reading = analogRead(SOUND_ANALOG_PIN);
             soundDiagnosticSum += reading;
-            soundDiagnosticCount++;
-
+            ++soundDiagnosticCount;
             if (reading < soundDiagnosticMin)
-            {
                 soundDiagnosticMin = reading;
-            }
-
             if (reading > soundDiagnosticMax)
-            {
                 soundDiagnosticMax = reading;
-            }
-
             soundSum += reading;
-
-            soundSumSquares +=
-                static_cast<double>(reading) * reading;
-
-            if (reading < soundWindowMin)
-            {
-                soundWindowMin = reading;
-            }
-
-            if (reading > soundWindowMax)
-            {
-                soundWindowMax = reading;
-            }
-
-            soundSampleCount++;
+            soundSumSquares += static_cast<double>(reading) * reading;
+            ++soundSampleCount;
 
             if (nowMs - soundWindowStart < SAMPLE_WINDOW_MS)
             {
                 return;
             }
-
             if (soundSampleCount >= 2)
             {
-                const double mean =
-                    soundSum / soundSampleCount;
-
-                const double meanSquares =
-                    soundSumSquares / soundSampleCount;
-
-                const double variance =
-                    meanSquares - (mean * mean);
-
-                currentTelemetry.soundRMS =
-                    sqrt(fmax(0.0, variance));
-
-                soundWindowMean = mean;
+                const double mean = soundSum / soundSampleCount;
+                const double meanSquares = soundSumSquares / soundSampleCount;
+                currentTelemetry.soundRMS = sqrt(fmax(0.0, meanSquares - mean * mean));
             }
-
             soundWindowStart = nowMs;
-
             soundSampleCount = 0;
-
             soundSum = 0.0;
             soundSumSquares = 0.0;
-
-            soundWindowMin = 4095;
-            soundWindowMax = 0;
         }
 
-        // --------------------------------------------------
-        // SENSOR DISPLAY
-        // --------------------------------------------------
+        // ==================================================
+        // LCD MESSAGE HELPER
+        // ==================================================
 
-        void updateDisplay()
+        // Stage 08: write both fixed-width rows without lcd.clear().
+        void writeLCDMessage(const char *line1, const char *line2)
+        {
+            char row1[17] = {};
+            char row2[17] = {};
+            snprintf(row1, sizeof(row1), "%-16.16s", line1 ? line1 : "");
+            snprintf(row2, sizeof(row2), "%-16.16s", line2 ? line2 : "");
+            lcd.setCursor(0, 0);
+            lcd.print(row1);
+            lcd.setCursor(0, 1);
+            lcd.print(row2);
+        }
+
+        void showPanelMessage(const char *line1, const char *line2)
+        {
+            messageActive = false;
+            writeLCDMessage(line1, line2);
+        }
+
+        void showTimedMessage(const char *line1, const char *line2, uint32_t durationMs)
+        {
+            writeLCDMessage(line1, line2);
+            messageActive = true;
+            messageUntil = millis() + durationMs;
+        }
+
+        void updateMessageTimer(uint32_t nowMs)
+        {
+            if (messageActive && static_cast<int32_t>(nowMs - messageUntil) >= 0)
+            {
+                messageActive = false;
+                lastDisplayUpdate = 0;
+            }
+        }
+
+        // ==================================================
+        // SENSOR LCD UPDATE
+        // ==================================================
+
+        void updateLCD()
         {
             if (messageActive)
             {
                 return;
             }
-
             char line1[17];
             char line2[17];
-
-            if (isnan(currentTelemetry.temperature) ||
-                isnan(currentTelemetry.humidity))
+            if (isnan(currentTelemetry.temperature) || isnan(currentTelemetry.humidity))
             {
-
-                snprintf(
-                    line1,
-                    sizeof(line1),
-                    "T:--.-C H:--%%");
+                snprintf(line1, sizeof(line1), "T:--.-C H:--%%");
             }
             else
             {
-
-                snprintf(
-                    line1,
-                    sizeof(line1),
-                    "T:%4.1fC H:%2.0f%%",
-                    currentTelemetry.temperature,
-                    currentTelemetry.humidity);
+                snprintf(line1, sizeof(line1), "T:%4.1fC H:%2.0f%%", currentTelemetry.temperature, currentTelemetry.humidity);
             }
-
-            snprintf(
-                line2,
-                sizeof(line2),
-                "Sound RMS:%5.1f",
-                currentTelemetry.soundRMS);
-
+            snprintf(line2, sizeof(line2), "Sound RMS:%5.1f", currentTelemetry.soundRMS);
             writeLCDMessage(line1, line2);
         }
 
-        void printMemoryStats(const char *stage)
+        // ==================================================
+        // QR CODE PROCESSING
+        // ==================================================
+
+        // Stage 15: separate queue-to-scan conversion from access decisions.
+        // Reuse the static decoder buffer.
+        static QRCodeData &cameraDecodeBuffer()
         {
-            constexpr uint32_t internalCaps =
-                MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT;
-
-            Serial.printf("\n========== MEMORY: %s ==========\n", stage);
-
-            Serial.printf("Free heap:              %u bytes\n",
-                          ESP.getFreeHeap());
-
-            Serial.printf("Minimum free heap:      %u bytes\n",
-                          ESP.getMinFreeHeap());
-
-            Serial.printf("Free internal RAM:      %u bytes\n",
-                          heap_caps_get_free_size(internalCaps));
-
-            Serial.printf("Largest internal block: %u bytes\n",
-                          heap_caps_get_largest_free_block(internalCaps));
-
-            Serial.printf("Free DMA memory:        %u bytes\n",
-                          heap_caps_get_free_size(MALLOC_CAP_DMA));
-
-            Serial.printf("Total PSRAM:            %u bytes\n",
-                          ESP.getPsramSize());
-
-            Serial.printf("Free PSRAM:             %u bytes\n",
-                          ESP.getFreePsram());
-
-            Serial.println("========================================");
+            static QRCodeData decode;
+            return decode;
         }
 
-    } // anonymous namespace
+        // ==================================================
+        // SETUP
+        // ==================================================
 
-    // ==================================================
-    // ACCESS PANEL INITIALIZATION
-    // ==================================================
+    } // namespace
+} // namespace board
 
-    bool AccessPanel::begin()
+bool board::CameraScanSource::next(ostium::QrScan *scan)
+{
+    if (!initialized || scan == nullptr)
     {
-        Serial.println("Initializing access panel...");
-
-        // ----------------------------------------------
-        // 1. Initialize camera FIRST.
-        // ----------------------------------------------
-
-        Serial.println("Initializing QR camera...");
-
-        reader.cameraConfig.fb_location =
-            CAMERA_FB_IN_PSRAM;
-
-        reader.cameraConfig.grab_mode =
-            CAMERA_GRAB_WHEN_EMPTY;
-
-        Serial.println("Starting camera setup...");
-
-        Serial.printf("Free heap before camera: %u\n",
-                      ESP.getFreeHeap());
-
-        Serial.printf("Free PSRAM before camera: %u\n",
-                      ESP.getFreePsram());
-
-        printMemoryStats("Before camera setup");
-        QRCodeReaderSetupErr result = reader.setup();
-        printMemoryStats("After camera setup");
-
-        Serial.printf("Camera setup returned: %d\n",
-                      (int)result);
-
-        Serial.printf("Free heap after camera: %u\n",
-                      ESP.getFreeHeap());
-
-        if (result != SETUP_OK)
-        {
-            Serial.println("ERROR: Camera setup failed!");
-            return false;
-        }
-
-        if (result != SETUP_OK)
-        {
-            Serial.printf(
-                "Camera initialization failed: %d\n",
-                (int)result);
-
-            return false;
-        }
-
-        sensor_t *sensor = esp_camera_sensor_get();
-
-        if (sensor != nullptr)
-        {
-            sensor->set_hmirror(sensor, 0);
-            sensor->set_vflip(sensor, 1);
-        }
-
-        Serial.println("Camera initialized.");
-        Serial.println("[TEST] Skipping LCD and sensor initialization");
-
-        delay(2000);
-
-        reader.beginOnCore(1);
-
-        initialized = true;
-
-        return true;
-
-        // ----------------------------------------------
-        // 2. Initialize LED.
-        // ----------------------------------------------
-
-        if (kPanelDrivesLed)
-        {
-            pinMode(LED_PIN, OUTPUT);
-
-            setLed(false);
-
-            Serial.println("LED initialized.");
-        }
-        else
-        {
-            Serial.println(
-                "LED is the lock stand-in on OSTIUM_LOCK_PIN; LockController drives it.");
-        }
-
-        // ----------------------------------------------
-        // 3. Initialize LCD.
-        // ----------------------------------------------
-
-        lcd.begin(16, 2);
-
-        showMessage("Ostium Core", "Starting...");
-
-        Serial.println("LCD initialized.");
-
-        // ----------------------------------------------
-        // 4. Initialize sensors.
-        // ----------------------------------------------
-
-        analogReadResolution(12);
-
-        pinMode(SOUND_PIN, INPUT);
-
-        // Initialize telemetry so unavailable readings are not
-        // mistakenly displayed as zero.
-        currentTelemetry.temperature = NAN;
-        currentTelemetry.humidity = NAN;
-        currentTelemetry.soundRMS = 0.0;
-
-        dhtLastReadValid = false;
-        dhtLastSuccessMs = 0;
-
-        soundWindowMin = 4095;
-        soundWindowMax = 0;
-        soundWindowMean = 0.0;
-
-        dht.begin();
-
-        lastSensorRead = millis();
-
-        soundWindowStart = millis();
-
-        Serial.println("Sensors initialized.");
-
-        // ----------------------------------------------
-        // 5. Start QR decoder task.
-        // ----------------------------------------------
-
-        printMemoryStats("Before decoder task.");
-
-        Serial.println("Starting QR decoder task.");
-
-        reader.beginOnCore(1);
-
-        delay(1500);
-
-        printMemoryStats("After decoder task");
-
-        initialized = true;
-
-        writeLCDMessage("Ready to scan", "Show QR code");
-
-        Serial.println("Access panel initialized.");
-
-        return true;
+        return false;
     }
-
-    // ==================================================
-    // MAIN MODULE UPDATE
-    // ==================================================
-
-    void AccessPanel::update(uint32_t nowMs)
+    QRCodeData &decode = cameraDecodeBuffer();
+    static uint32_t lastCameraStatusMs = 0;
+    if (millis() - lastCameraStatusMs >= 3000)
     {
-        if (!initialized)
-        {
-            return;
-        }
-
-        // LED state machine.
-        updateLed(nowMs);
-
-        // LCD message timeout.
-        if (messageActive &&
-            static_cast<int32_t>(
-                nowMs - messageUntil) >= 0)
-        {
-
-            messageActive = false;
-
-            lastDisplayUpdate = 0;
-        }
-
-        // Sound sampling.
-        updateSound(nowMs);
-
-        // ----------------------------------------------
-        // Temperature and humidity.
-        // ----------------------------------------------
-
-        if (nowMs - lastSensorRead >= SENSOR_INTERVAL_MS)
-        {
-            lastSensorRead = nowMs;
-
-            const float temperature = dht.readTemperature();
-            const float humidity = dht.readHumidity();
-
-            if (!isnan(temperature) && !isnan(humidity))
-            {
-                currentTelemetry.temperature = temperature;
-                currentTelemetry.humidity = humidity;
-
-                dhtLastReadValid = true;
-                dhtLastSuccessMs = nowMs;
-            }
-            else
-            {
-                dhtLastReadValid = false;
-
-                Serial.println(
-                    "[SENSOR WARNING] DHT11 reading unavailable.");
-            }
-
-            // ----------------------------------------------
-            // SENSOR DIAGNOSTICS
-            // ----------------------------------------------
-
-            Serial.println();
-            Serial.println("========== ACCESS PANEL SENSORS ==========");
-
-            // DHT11 readings.
-            if (dhtLastReadValid)
-            {
-                Serial.printf(
-                    "Temperature: %.1f C\n",
-                    currentTelemetry.temperature);
-
-                Serial.printf(
-                    "Humidity:    %.1f %%\n",
-                    currentTelemetry.humidity);
-            }
-            else
-            {
-                Serial.println("Temperature: unavailable");
-                Serial.println("Humidity:    unavailable");
-
-                if (dhtLastSuccessMs > 0)
-                {
-                    Serial.printf(
-                        "Last successful DHT11 reading: %lu ms ago\n",
-                        static_cast<unsigned long>(
-                            nowMs - dhtLastSuccessMs));
-                }
-            }
-
-            // Sound sensor readings.
-            Serial.printf(
-                "Sound RMS:   %.2f ADC\n",
-                currentTelemetry.soundRMS);
-
-            Serial.printf(
-                "Sound Avg:   %.1f ADC\n",
-                soundDiagnosticCount > 0
-                    ? soundDiagnosticSum / soundDiagnosticCount
-                    : 0.0);
-
-            Serial.printf(
-                "Sound Min:   %u ADC\n",
-                soundDiagnosticMin);
-
-            Serial.printf(
-                "Sound Max:   %u ADC\n",
-                soundDiagnosticMax);
-
-            Serial.println("==========================================");
-            Serial.println();
-
-            // Reset 2-second sound diagnostic collection.
-            soundDiagnosticMin = 4095;
-            soundDiagnosticMax = 0;
-
-            soundDiagnosticSum = 0.0;
-            soundDiagnosticCount = 0;
-        }
-
-        // ----------------------------------------------
-        // LCD refresh.
-        // ----------------------------------------------
-
-        if (nowMs - lastDisplayUpdate >= DISPLAY_INTERVAL_MS)
-        {
-            lastDisplayUpdate = nowMs;
-
-            updateDisplay();
-        }
+        lastCameraStatusMs = millis();
+        Serial.println("[CAMERA] Running - waiting for QR code...");
     }
-
-    // ==================================================
-    // QR FEEDBACK
-    // ==================================================
-
-    void AccessPanel::show(ostium::QrSignal signal)
+    while (reader.receiveQrCode(&decode, 0))
     {
-        if (!initialized)
+        Serial.println("[CAMERA] QR decoding result received.");
+        Serial.printf("[CAMERA] Decode valid: %s\n", decode.valid ? "YES" : "NO");
+        Serial.printf("[CAMERA] Payload length: %u bytes\n",
+                      static_cast<unsigned int>(decode.payloadLen));
+        if (ostium::scanFromCameraDecode(
+                decode.valid,
+                decode.payload,
+                decode.payloadLen,
+                sizeof(decode.payload) - 1,
+                decode.decodedAtMs,
+                scan))
         {
-            return;
+            Serial.println("[CAMERA] QR successfully converted into a scan.");
+            return true;
         }
-
-        const uint32_t nowMs = millis();
-
-        switch (signal)
-        {
-        case ostium::QrSignal::Granted:
-            showTimedMessage("ACCESS GRANTED", "Welcome!", QR_MESSAGE_MS);
-
-            // With its own LED, the panel lights it for 2 seconds
-            // (kPanelDrivesLed).
-            startLedPattern(nowMs, 1, 2000, 150);
-            break;
-
-        case ostium::QrSignal::Denied:
-            showTimedMessage("ACCESS DENIED", "Try again later", QR_MESSAGE_MS);
-
-            // With its own LED, the panel flashes it three times
-            // (kPanelDrivesLed).
-            startLedPattern(nowMs, 3, 200, 150);
-            break;
-
-        case ostium::QrSignal::Wait:
-            // A transient denial: the door hasn't polled yet, or the code is
-            // newer than the door's clock. The same code may work shortly.
-            showTimedMessage("PLEASE WAIT", "Show code again", QR_MESSAGE_MS);
-            break;
-
-        case ostium::QrSignal::None:
-            break;
-        }
+        Serial.println("[CAMERA] QR result rejected by scan parser.");
     }
+    return false;
+}
 
-    // ==================================================
-    // CAMERA SCAN SOURCE
-    // ==================================================
+bool board::AccessPanel::begin()
+{
+    // Stage 14: remove the serial startup delay, as in the target main.cpp.
 
-    bool CameraScanSource::next(ostium::QrScan *scan)
+    Serial.println();
+    Serial.println("==================================");
+    Serial.println("Ostium Core QR Access Control");
+    Serial.println("==================================");
+
+    Serial.printf(
+        "PSRAM: %s\n",
+        psramFound() ? "detected" : "NOT detected");
+
+    // Stage 30C: main.cpp owns lock output initialization.
+
+    // ----------------------------------------------
+    // 1. Initialize camera.
+    // ----------------------------------------------
+
+    Serial.println("Initializing QR camera...");
+
+    reader.cameraConfig.fb_location = CAMERA_FB_IN_PSRAM;
+    reader.cameraConfig.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
+
+    QRCodeReaderSetupErr cameraResult = reader.setup();
+
+    if (cameraResult != SETUP_OK)
     {
-        if (!initialized || scan == nullptr)
-        {
-            return false;
-        }
-
-        // One entry is about 1 KB, so it stays off the loop task's stack.
-        // Only the loop task calls next().
-        static QRCodeData decode;
-        // Periodically report that the camera is waiting for a QR code.
-        static uint32_t lastCameraStatusMs = 0;
-
-        if (millis() - lastCameraStatusMs >= 3000)
-        {
-            lastCameraStatusMs = millis();
-
-            Serial.println(
-                "[CAMERA] Running - waiting for QR code...");
-        }
-
-        // Failed decodes carry quirc's error text, not a payload, so skip
-        // them. Never log a payload: it's a bearer credential (Q20).
-        while (reader.receiveQrCode(&decode, 0))
-        {
-            Serial.println("[CAMERA] QR decoding result received.");
-
-            Serial.printf(
-                "[CAMERA] Decode valid: %s\n",
-                decode.valid ? "YES" : "NO");
-
-            Serial.printf(
-                "[CAMERA] Payload length: %u bytes\n",
-                static_cast<unsigned int>(decode.payloadLen));
-
-            if (!decode.valid)
-            {
-                Serial.printf(
-                    "[CAMERA] Actual decoder error: %.*s\n",
-                    static_cast<int>(
-                        strnlen(
-                            reinterpret_cast<const char *>(decode.payload),
-                            sizeof(decode.payload))),
-                    reinterpret_cast<const char *>(decode.payload));
-
-                continue;
-            }
-
-            if (ostium::scanFromCameraDecode(
-                    decode.valid,
-                    decode.payload,
-                    decode.payloadLen,
-                    sizeof(decode.payload) - 1,
-                    decode.decodedAtMs,
-                    scan))
-            {
-                Serial.println(
-                    "[CAMERA] QR successfully converted into a scan.");
-
-                return true;
-            }
-
-            Serial.println(
-                "[CAMERA] QR result rejected by scan parser.");
-        }
+        Serial.printf(
+            "QR camera setup failed. Error: %d\n",
+            (int)cameraResult);
 
         return false;
     }
 
-    // ==================================================
-    // TELEMETRY
-    // ==================================================
+    // Keep the orientation from your working camera test.
+    sensor_t *sensor = esp_camera_sensor_get();
 
-    const PanelTelemetry &AccessPanel::telemetry() const
+    if (sensor != nullptr)
     {
-        return currentTelemetry;
+        sensor->set_hmirror(sensor, 1);
+        sensor->set_vflip(sensor, 0);
     }
 
-    // ==================================================
-    // LCD MESSAGE INTERFACE
-    // ==================================================
+    Serial.println("QR camera initialized.");
 
-    void AccessPanel::showMessage(
-        const char *line1,
-        const char *line2)
+    // ----------------------------------------------
+    // 2. Reassert LED output AFTER camera initialization.
+    // ----------------------------------------------
+
+    Serial.println("LED is controlled by LockController.");
+
+    // ----------------------------------------------
+    // 3. Begin the globally constructed LCD AFTER LED initialization.
+    // ----------------------------------------------
+
+    Serial.println("Using globally constructed LCD object.");
+
+    lcd.begin(16, 2);
+    showPanelMessage("Ostium Core", "Starting...");
+
+    Serial.println("LCD initialized.");
+
+    // ----------------------------------------------
+    // 4. Initialize sensors.
+    // ----------------------------------------------
+
+    analogReadResolution(12);
+    pinMode(SOUND_ANALOG_PIN, INPUT);
+
+    dht.begin();
+
+    // Stage 13: initialize telemetry without synchronous startup samples,
+    // matching the target AccessPanel's sensor startup.
+    currentTelemetry.temperature = NAN;
+    currentTelemetry.humidity = NAN;
+    currentTelemetry.soundRMS = 0.0f;
+    lastSensorRead = millis();
+    soundWindowStart = millis();
+
+    updateLCD();
+
+    // ----------------------------------------------
+    // 5. Start QR decoding task.
+    // ----------------------------------------------
+
+    Serial.println("Starting QR decoder task.");
+
+    reader.beginOnCore(1);
+    initialized = true;
+
+    showPanelMessage("Ready to scan", "Show QR code");
+
+    Serial.println("Ostium Core started.");
+    Serial.println("Monitoring sensors and QR codes.");
+    return true;
+}
+
+// ==================================================
+// MAIN LOOP
+// ==================================================
+
+void board::AccessPanel::update(uint32_t nowMs)
+{
+    if (!initialized)
+        return;
+    // Stage 17: update panel hardware before consuming decoded scans.
+    // Stage 10: continue sampling during actions; the LCD timer protects messages.
+    unsigned long currentTime = nowMs;
+    // Preserve the Stage 30I time refresh.
+    currentTime = millis();
+    updateMessageTimer(currentTime);
+    updateSound(currentTime);
+
+    // ----------------------------------------------
+    // Temperature and currentTelemetry.humidity every 2 seconds.
+    // ----------------------------------------------
+
+    if (currentTime - lastSensorRead >= SENSOR_INTERVAL_MS)
     {
-        if (!initialized)
+        lastSensorRead = currentTime;
+
+        float newTemperature = dht.readTemperature();
+        float newHumidity = dht.readHumidity();
+
+        if (!isnan(newTemperature) && !isnan(newHumidity))
         {
-            return;
+            currentTelemetry.temperature = newTemperature;
+            currentTelemetry.humidity = newHumidity;
+            dhtLastReadValid = true;
+            dhtLastSuccessMs = currentTime;
         }
-
-        messageActive = false;
-
-        writeLCDMessage(line1, line2);
+        else
+        {
+            dhtLastReadValid = false;
+            Serial.println("Warning: DHT11 reading failed.");
+        }
+        Serial.println("========== ACCESS PANEL SENSORS ==========");
+        if (dhtLastReadValid)
+        {
+            Serial.printf("Temperature: %.1f C\n", currentTelemetry.temperature);
+            Serial.printf("Humidity:    %.1f %%\n", currentTelemetry.humidity);
+        }
+        else
+        {
+            Serial.println("Temperature: unavailable");
+            Serial.println("Humidity:    unavailable");
+            if (dhtLastSuccessMs != 0)
+            {
+                Serial.printf("Last successful DHT11 reading: %lu ms ago\n",
+                              static_cast<unsigned long>(currentTime - dhtLastSuccessMs));
+            }
+        }
+        Serial.printf("Sound RMS:   %.2f ADC\n", currentTelemetry.soundRMS);
+        Serial.printf("Sound Avg:   %.1f ADC\n",
+                      soundDiagnosticCount ? soundDiagnosticSum / soundDiagnosticCount : 0.0);
+        Serial.printf("Sound Min:   %u ADC\n", static_cast<unsigned>(soundDiagnosticCount ? soundDiagnosticMin : 0));
+        Serial.printf("Sound Max:   %u ADC\n", static_cast<unsigned>(soundDiagnosticMax));
+        Serial.println("==========================================");
+        soundDiagnosticMin = 4095;
+        soundDiagnosticMax = 0;
+        soundDiagnosticSum = 0.0;
+        soundDiagnosticCount = 0;
     }
 
-} // namespace board
+    // ----------------------------------------------
+    // Sound RMS, LCD, and serial output every 500 ms.
+    // ----------------------------------------------
+
+    if (currentTime - lastDisplayUpdate >= DISPLAY_INTERVAL_MS)
+    {
+        lastDisplayUpdate = currentTime;
+
+        // Stage 07: currentTelemetry.soundRMS is maintained by updateSound().
+        updateLCD();
+
+        Serial.print("Temperature: ");
+        Serial.print(currentTelemetry.temperature);
+        Serial.print(" C | Humidity: ");
+        Serial.print(currentTelemetry.humidity);
+        Serial.print(" % | Sound RMS: ");
+        Serial.println(currentTelemetry.soundRMS, 1);
+    }
+}
+
+const board::PanelTelemetry &board::AccessPanel::telemetry() const
+{
+    return currentTelemetry;
+}
+
+void board::AccessPanel::show(ostium::QrSignal signal)
+{
+    if (!initialized)
+        return;
+    // GPIO 14 is owned exclusively by LockController. No panel LED patterns.
+    switch (signal)
+    {
+    case ostium::QrSignal::Granted:
+        showTimedMessage("ACCESS GRANTED", "Welcome!", 3000);
+        break;
+    case ostium::QrSignal::Denied:
+        showTimedMessage("ACCESS DENIED", "Try again later", 3000);
+        break;
+    case ostium::QrSignal::Wait:
+        showTimedMessage("PLEASE WAIT", "Show code again", 3000);
+        break;
+    case ostium::QrSignal::None:
+        break;
+    }
+}
+
+void board::AccessPanel::showMessage(const char *line1, const char *line2)
+{
+    if (!initialized)
+        return;
+    showPanelMessage(line1, line2);
+}
