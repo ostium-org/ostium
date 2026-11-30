@@ -19,7 +19,7 @@ export default function QRCodeScreen() {
   const theme = useTheme();
   const [selection, setSelection] = useState<{ requestedId?: string; selectedId?: string }>({});
   const [expanded, setExpanded] = useState(false);
-  const [cardWidth, setCardWidth] = useState(0);
+  const [qrWidth, setQrWidth] = useState(0);
   const selectedHouseId = selection.requestedId === requestedHouseId
     ? selection.selectedId ?? requestedHouseId ?? houses[0]?.id
     : requestedHouseId ?? houses[0]?.id;
@@ -99,24 +99,23 @@ export default function QRCodeScreen() {
                     </ThemedView>
                   )}
                 </View>
-                <ThemedView
-                  type="backgroundElement"
-                  style={styles.card}
-                  onLayout={(event) => setCardWidth(event.nativeEvent.layout.width)}>
+                <ThemedView type="backgroundElement" style={styles.card}>
                   <ThemedText type="subtitle" style={styles.centered}>{house.name}</ThemedText>
+                  {/*added this so the QR fills the space inside the card on any screen. */}
                   <View
                     accessible={Boolean(code)}
                     accessibilityLabel={code ? `${code.isDemo ? 'Demo QR code' : 'QR code'} for ${house.name}` : undefined}
+                    onLayout={(event) => setQrWidth(event.nativeEvent.layout.width)}
                     style={styles.qrBackground}>
                     {error ? (
                       <ThemedText accessibilityRole="alert" style={styles.error}>{error}</ThemedText>
-                    ) : code && cardWidth > 0 ? (
+                    ) : code && qrWidth > 0 ? (
                       <QRCode
                         value={code.payload}
-                        size={Math.max(80, Math.min(260, cardWidth - 96))}
+                        size={qrWidth}
                         color="#000000"
                         backgroundColor="#FFFFFF"
-                        quietZone={20}
+                        quietZone={Math.max(20, qrWidth / 13)}
                         ecl="M"
                       />
                     ) : <ActivityIndicator color="#000000" />}
@@ -194,12 +193,10 @@ const styles = StyleSheet.create({
   },
   qrBackground: {
     width: '100%',
-    maxWidth: 300,
     backgroundColor: '#FFFFFF',
     borderRadius: Spacing.two,
     overflow: 'hidden',
     minHeight: 80,
-    minWidth: 80,
     alignItems: 'center',
     justifyContent: 'center',
   },
