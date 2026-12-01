@@ -1,3 +1,4 @@
+import { router } from 'expo-router';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -21,6 +22,9 @@ export default function SettingsScreen() {
             <ThemedText type="title" style={styles.header}>
               SETTINGS
             </ThemedText>
+                        {user?.role === 'admin' && (
+              <Button title="Admin management" onPress={() => router.push('/settings/admin')} />
+            )}
             <ThemedView type="backgroundElement" style={styles.settingCard}>
               <View style={styles.sectionHeading}>
                 <ThemedText type="subtitle">Theme</ThemedText>
