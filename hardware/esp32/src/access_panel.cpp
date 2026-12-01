@@ -5,6 +5,7 @@
 #include <ostium_core.h>
 #include <esp_camera.h>
 #include <ESP32QRCodeReader.h>
+#include <QrExperiment.h>
 #include <LiquidCrystal.h>
 #include <DHT.h>
 #include <math.h>
@@ -75,7 +76,7 @@ namespace board
         LiquidCrystal lcd(LCD_RS, LCD_EN, LCD_D4, LCD_D5, LCD_D6, LCD_D7);
 
         // Stage 11: match AccessPanel's DHT -> LCD -> QR reader construction order.
-        ESP32QRCodeReader reader(cameraPins, FRAMESIZE_SVGA);
+        ESP32QRCodeReader reader(cameraPins, OSTIUM_QR_FRAME);
 
         // ==================================================
         // SOUND RMS CONFIGURATION

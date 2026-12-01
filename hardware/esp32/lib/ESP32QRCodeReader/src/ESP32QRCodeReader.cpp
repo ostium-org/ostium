@@ -2,6 +2,9 @@
 
 #include "quirc/quirc.h"
 #include "Arduino.h"
+#include "QrExperiment.h"
+#include "QrFilters.h"
+#include <esp_heap_caps.h>
 
 // DEBUG Preview
 #ifdef OSTIUM_CAMERA_PREVIEW
@@ -90,7 +93,7 @@ void qrCodeDetectTask(void *taskData)
 {
   ESP32QRCodeReader *self = (ESP32QRCodeReader *)taskData;
   camera_config_t camera_config = self->cameraConfig;
-  if (camera_config.frame_size > FRAMESIZE_SVGA)
+  if (camera_config.frame_size > FRAMESIZE_UXGA)
   {
     if (self->debug)
     {
@@ -104,8 +107,10 @@ void qrCodeDetectTask(void *taskData)
   uint8_t *image = NULL;
   camera_fb_t *fb = NULL;
 
-  uint16_t old_width = 0;
-  uint16_t old_height = 0;
+  struct quirc *upscaled = NULL;
+  bool upscaleUnavailable = false;
+  unsigned frameIndex = 0;
+  int old_width = 0, old_height = 0;
 
   if (self->debug)
   {
@@ -143,58 +148,56 @@ void qrCodeDetectTask(void *taskData)
       continue;
     }
 
-    if (old_width != fb->width || old_height != fb->height)
-    {
-      if (self->debug)
-      {
-        Serial.printf("Recognizer size change w h len: %d, %d, %d \r\n", fb->width, fb->height, fb->len);
-        Serial.println("Resize the QR-code recognizer.");
-        // Resize the QR-code recognizer.
-      }
-      if (quirc_resize(q, fb->width, fb->height) < 0)
-      {
-        if (self->debug)
-        {
-          Serial.println("Resize the QR-code recognizer err (cannot allocate memory).");
-        }
+    const int w = fb->width, h = fb->height;
+    if (fb->format != PIXFORMAT_GRAYSCALE || w <= 0 || h <= 0 || fb->len != size_t(w)*h) {
+      Serial.println("[QR] Unexpected grayscale frame layout");
+      esp_camera_fb_return(fb);
+      continue;
+    }
+    if (old_width != w || old_height != h) {
+      if (quirc_resize(q, w, h) < 0) {
+        Serial.println("[QR] Recognizer allocation failed");
         esp_camera_fb_return(fb);
-        fb = NULL;
-        image = NULL;
         continue;
       }
-      else
-      {
-        old_width = fb->width;
-        old_height = fb->height;
-      }
+      old_width=w; old_height=h;
+      Serial.printf("[QR] Frame %dx%d; free PSRAM %u bytes\n",w,h,(unsigned)ESP.getFreePsram());
     }
-
-    // Serial.printf("quirc_begin\r\n");
-    image = quirc_begin(q, NULL, NULL);
-    if (self->debug)
-    {
-      Serial.printf("Frame w h len: %d, %d, %d \r\n", fb->width, fb->height, fb->len);
-    }
-    memcpy(image, fb->buf, fb->len);
-
-#ifdef OSTIUM_CAMERA_PREVIEW // IF PREVIEW INCLUDED
-    if (fb->format == PIXFORMAT_GRAYSCALE)
-    {
-      camera_preview::publish(
-          image,
-          fb->len,
-          fb->width,
-          fb->height);
-    }
+#ifdef OSTIUM_CAMERA_PREVIEW
+    camera_preview::publish(fb->buf, fb->len, w, h);
 #endif
-
-    quirc_end(q);
+    int mode = qr_filters::nextMode(OSTIUM_QR_FILTER_MASK, frameIndex++);
+    struct quirc *active = q;
+    if (mode == 5) {
+      // Keep normal and enlarged recognizers separate; never churn PSRAM per frame.
+      if (!upscaled && !upscaleUnavailable) {
+        // Leave at least 512 KiB free PSRAM; contiguous allocation can still fail.
+        const size_t needed = size_t(w)*h*4;
+        if (heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) >= needed &&
+            ESP.getFreePsram() >= needed + 512u*1024u) {
+          upscaled = quirc_new();
+          if (upscaled && quirc_resize(upscaled,w*2,h*2)<0) { quirc_destroy(upscaled); upscaled=NULL; }
+        }
+        if (!upscaled) { upscaleUnavailable=true; Serial.println("[QR] Bicubic skipped: insufficient PSRAM; raw fallback"); }
+      }
+      if (upscaled && quirc_resize(upscaled,w*2,h*2)==0) active=upscaled;
+      else mode=0;
+    }
+    image = quirc_begin(active,NULL,NULL);
+    if (!qr_filters::apply(mode,fb->buf,image,w,h)) {
+      Serial.println("[QR] Filter allocation failed; raw fallback");
+      mode=0; active=q; image=quirc_begin(q,NULL,NULL);
+      memcpy(image,fb->buf,fb->len);
+    }
+    const uint32_t decodeStart=millis();
+    quirc_end(active);
+    if (self->debug) Serial.printf("[QR] mode=%d identify=%lu ms\n",mode,(unsigned long)(millis()-decodeStart));
 
     if (self->debug)
     {
       Serial.printf("quirc_end\r\n");
     }
-    int count = quirc_count(q);
+    int count = quirc_count(active);
     if (count == 0)
     {
       if (self->debug)
@@ -213,8 +216,25 @@ void qrCodeDetectTask(void *taskData)
       struct quirc_data data;
       quirc_decode_error_t err;
 
-      quirc_extract(q, i, &code);
+      quirc_extract(active, i, &code);
       err = quirc_decode(&code, &data);
+#if OSTIUM_QR_FLIP
+      if (err == QUIRC_ERROR_DATA_ECC || err == QUIRC_ERROR_FORMAT_ECC) {
+        // This bundled quirc lacks quirc_flip(): transpose its packed matrix.
+        if (code.size > 0 && code.size <= 177) {
+          for(int y=0;y<code.size;++y) for(int x=y+1;x<code.size;++x) {
+            int a=y*code.size+x,b=x*code.size+y;
+            bool av=(code.cell_bitmap[a>>3]>>(a&7))&1;
+            bool bv=(code.cell_bitmap[b>>3]>>(b&7))&1;
+            if(av!=bv){code.cell_bitmap[a>>3]^=1u<<(a&7);code.cell_bitmap[b>>3]^=1u<<(b&7);}
+          }
+          err=quirc_decode(&code,&data);
+          if (!err && self->debug) Serial.println("[QR] Transpose retry succeeded");
+        }
+      }
+#endif
+      if (!err && (data.payload_len < 0 || size_t(data.payload_len) >= sizeof(QRCodeData::payload)))
+        err = QUIRC_ERROR_DATA_OVERFLOW;
 
       // Initialize the QR result and record its decoding time.
       struct QRCodeData qrCodeData = {};
@@ -266,6 +286,7 @@ void qrCodeDetectTask(void *taskData)
     fb = NULL;
     image = NULL;
   }
+  if (upscaled) quirc_destroy(upscaled);
   quirc_destroy(q);
   vTaskDelete(NULL);
 }

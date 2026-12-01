@@ -52,29 +52,20 @@ void quirc_destroy(struct quirc *q)
 //static quirc_pixel_t img_buf[320*240];
 int quirc_resize(struct quirc *q, int w, int h)
 {
-  if (q->image)
-  {
-    free(q->image);
+  if (!q || w <= 0 || h <= 0) return -1;
+  size_t n = (size_t)w * (size_t)h;
+  if (q->image && q->w == w && q->h == h) return 0;
+  uint8_t *new_image = ps_malloc(n);
+  if (!new_image) return -1;
+  quirc_pixel_t *new_pixels = NULL;
+  if (sizeof(*q->image) != sizeof(*q->pixels)) {
+    new_pixels = ps_malloc(n * sizeof(quirc_pixel_t));
+    if (!new_pixels) { free(new_image); return -1; }
+    free(q->pixels);
   }
-  uint8_t *new_image = ps_malloc(w * h);
-
-  if (!new_image)
-    return -1;
-
-  if (sizeof(*q->image) != sizeof(*q->pixels))
-  { //should gray, 1==1
-    size_t new_size = w * h * sizeof(quirc_pixel_t);
-    if (q->pixels)
-      free(q->pixels);
-    quirc_pixel_t *new_pixels = ps_malloc(new_size);
-    if (!new_pixels)
-    {
-      free(new_image);
-      return -1;
-    }
-    q->pixels = new_pixels;
-  }
+  free(q->image);
   q->image = new_image;
+  q->pixels = new_pixels ? new_pixels : (quirc_pixel_t *)new_image;
   q->w = w;
   q->h = h;
   return 0;
