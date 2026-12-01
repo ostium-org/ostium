@@ -10,6 +10,7 @@
 //
 // Everything is translated through the i18n provider, so switching language re-renders the whole
 // page. Change password is an inline expandable form (no modal dependency).
+import { router } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, StyleSheet, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
@@ -65,7 +66,12 @@ export default function SettingsScreen() {
             <ThemedText type="title" style={styles.header}>
               {t("settings.title").toUpperCase()}
             </ThemedText>
-
+            {user?.role === "admin" && (
+              <Button
+                title="Admin management"
+                onPress={() => router.push("/settings/admin")}
+              />
+            )}
             {/* 1. Profile */}
             <ThemedView type="backgroundElement" style={styles.card}>
               <View style={styles.sectionHeading}>
