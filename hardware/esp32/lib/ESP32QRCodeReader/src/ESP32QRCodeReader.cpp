@@ -3,6 +3,11 @@
 #include "quirc/quirc.h"
 #include "Arduino.h"
 
+// DEBUG Preview
+#ifdef OSTIUM_CAMERA_PREVIEW
+#include "CameraPreview.h"
+#endif
+
 ESP32QRCodeReader::ESP32QRCodeReader() : ESP32QRCodeReader(CAMERA_MODEL_AI_THINKER, FRAMESIZE_QVGA)
 {
 }
@@ -50,7 +55,7 @@ QRCodeReaderSetupErr ESP32QRCodeReader::setup()
   cameraConfig.pin_sscb_scl = pins.SIOC_GPIO_NUM;
   cameraConfig.pin_pwdn = pins.PWDN_GPIO_NUM;
   cameraConfig.pin_reset = pins.RESET_GPIO_NUM;
-  cameraConfig.xclk_freq_hz = 10000000;
+  cameraConfig.xclk_freq_hz = 8000000;
   cameraConfig.pixel_format = PIXFORMAT_GRAYSCALE;
 
   // cameraConfig.frame_size = FRAMESIZE_VGA;
@@ -171,6 +176,18 @@ void qrCodeDetectTask(void *taskData)
       Serial.printf("Frame w h len: %d, %d, %d \r\n", fb->width, fb->height, fb->len);
     }
     memcpy(image, fb->buf, fb->len);
+
+#ifdef OSTIUM_CAMERA_PREVIEW // IF PREVIEW INCLUDED
+    if (fb->format == PIXFORMAT_GRAYSCALE)
+    {
+      camera_preview::publish(
+          image,
+          fb->len,
+          fb->width,
+          fb->height);
+    }
+#endif
+
     quirc_end(q);
 
     if (self->debug)
