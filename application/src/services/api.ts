@@ -3,6 +3,7 @@ import { getSupabase, supabaseUrl, supabaseKey } from "@/services/supabase";
 
 //added this because active Supabase profiles can also belong to admins.
 export type UserRole = "tenant" | "manager" | "admin";
+export type SignupAccountType = "tenant" | "landlord";
 
 export type AuthUser = {
   id: string;
@@ -356,6 +357,7 @@ export async function signup(
   email: string,
   password: string,
   fullName?: string,
+  accountType: SignupAccountType = "tenant",
 ): Promise<SignupResult> {
   if (MOCK_ENABLED)
     return {
@@ -374,7 +376,12 @@ export async function signup(
   ).auth.signUp({
     email,
     password,
-    options: { data: fullName?.trim() ? { full_name: fullName.trim() } : {} },
+    options: {
+      data: {
+        requested_account_type: accountType,
+        ...(fullName?.trim() ? { full_name: fullName.trim() } : {}),
+      },
+    },
   });
   if (error) {
     if (__DEV__)

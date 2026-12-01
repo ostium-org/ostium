@@ -16,6 +16,7 @@ import {
   login,
   signup,
   type AuthUser,
+  type SignupAccountType,
 } from "@/services/api";
 import { observeSession, type AuthState } from "@/services/session";
 import { getSupabase } from "@/services/supabase";
@@ -28,6 +29,7 @@ type AuthContextValue = {
     email: string,
     password: string,
     fullName?: string,
+    accountType?: SignupAccountType,
   ) => Promise<"signed-in" | "confirmation-required">;
   signOut: () => Promise<void>;
   changePassword: (newPassword: string) => Promise<void>;
@@ -81,8 +83,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (isMockApiEnabled()) setState({ user: result.user, isLoading: false });
   }, []);
   const signUp = useCallback(
-    async (email: string, password: string, fullName?: string) => {
-      const result = await signup(email, password, fullName);
+    async (
+      email: string,
+      password: string,
+      fullName?: string,
+      accountType?: SignupAccountType,
+    ) => {
+      const result = await signup(email, password, fullName, accountType);
       if ("confirmationRequired" in result)
         return "confirmation-required" as const;
       if (isMockApiEnabled()) setState({ user: result.user, isLoading: false });

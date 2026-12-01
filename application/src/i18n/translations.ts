@@ -68,6 +68,13 @@ const en = {
   "signup.fullNameOptional": "Full name (optional)",
   "signup.confirmation":
     "Check {email} for a confirmation link. Confirm your email, then return here and sign in.",
+  "signup.accountType": "Account type",
+  "signup.tenant": "Tenant",
+  "signup.tenantSelected": "Tenant (selected)",
+  "signup.landlord": "Landlord",
+  "signup.landlordSelected": "Landlord (selected)",
+  "signup.landlordNote":
+    "Choosing Landlord does not automatically grant manager access.",
 
   // QR code
   "qr.title": "QR Code",
@@ -187,6 +194,13 @@ export const translations: Record<Locale, Record<TranslationKey, string>> = {
     "signup.fullNameOptional": "Nombre completo (opcional)",
     "signup.confirmation":
       "Revisa {email} para obtener un enlace de confirmación. Confirma tu correo y vuelve a iniciar sesión.",
+    "signup.accountType": "Tipo de cuenta",
+    "signup.tenant": "Inquilino",
+    "signup.tenantSelected": "Inquilino (seleccionado)",
+    "signup.landlord": "Propietario",
+    "signup.landlordSelected": "Propietario (seleccionado)",
+    "signup.landlordNote":
+      "Elegir Propietario no otorga automáticamente acceso de administrador.",
     "qr.title": "Código QR",
     "qr.selectHouse": "Seleccionar vivienda",
     "qr.change": "Cambiar",
@@ -284,6 +298,13 @@ export const translations: Record<Locale, Record<TranslationKey, string>> = {
     "signup.fullNameOptional": "Nom complet (facultatif)",
     "signup.confirmation":
       "Vérifiez {email} pour obtenir un lien de confirmation. Confirmez votre e-mail puis reconnectez-vous.",
+    "signup.accountType": "Type de compte",
+    "signup.tenant": "Locataire",
+    "signup.tenantSelected": "Locataire (sélectionné)",
+    "signup.landlord": "Propriétaire",
+    "signup.landlordSelected": "Propriétaire (sélectionné)",
+    "signup.landlordNote":
+      "Choisir Propriétaire n'accorde pas automatiquement un accès administrateur.",
     "qr.title": "Code QR",
     "qr.selectHouse": "Choisir le logement",
     "qr.change": "Changer",
@@ -381,6 +402,13 @@ export const translations: Record<Locale, Record<TranslationKey, string>> = {
     "signup.fullNameOptional": "Vollständiger Name (optional)",
     "signup.confirmation":
       "Prüfe {email} auf einen Bestätigungslink. Bestätige deine E-Mail und melde dich erneut an.",
+    "signup.accountType": "Kontotyp",
+    "signup.tenant": "Mieter",
+    "signup.tenantSelected": "Mieter (ausgewählt)",
+    "signup.landlord": "Vermieter",
+    "signup.landlordSelected": "Vermieter (ausgewählt)",
+    "signup.landlordNote":
+      "Die Auswahl von Vermieter gewährt nicht automatisch Administratorzugriff.",
     "qr.title": "QR-Code",
     "qr.selectHouse": "Wohnung wählen",
     "qr.change": "Ändern",
@@ -477,6 +505,13 @@ export const translations: Record<Locale, Record<TranslationKey, string>> = {
     "signup.fullNameOptional": "Nome completo (opcional)",
     "signup.confirmation":
       "Verifique {email} para obter um link de confirmação. Confirme o seu e-mail e inicie sessão novamente.",
+    "signup.accountType": "Tipo de conta",
+    "signup.tenant": "Inquilino",
+    "signup.tenantSelected": "Inquilino (selecionado)",
+    "signup.landlord": "Proprietário",
+    "signup.landlordSelected": "Proprietário (selecionado)",
+    "signup.landlordNote":
+      "Escolher Proprietário não concede automaticamente acesso de administrador.",
     "qr.title": "Código QR",
     "qr.selectHouse": "Selecionar habitação",
     "qr.change": "Alterar",
@@ -574,6 +609,12 @@ export const translations: Record<Locale, Record<TranslationKey, string>> = {
     "signup.fullNameOptional": "姓名（可选）",
     "signup.confirmation":
       "请查看 {email} 中的确认链接。确认您的邮箱后返回登录。",
+    "signup.accountType": "账户类型",
+    "signup.tenant": "租户",
+    "signup.tenantSelected": "租户（已选择）",
+    "signup.landlord": "房东",
+    "signup.landlordSelected": "房东（已选择）",
+    "signup.landlordNote": "选择房东不会自动授予管理员权限。",
     "qr.title": "二维码",
     "qr.selectHouse": "选择房屋",
     "qr.change": "更改",
@@ -670,6 +711,13 @@ export const translations: Record<Locale, Record<TranslationKey, string>> = {
     "signup.fullNameOptional": "氏名（任意）",
     "signup.confirmation":
       "{email} を確認して確認リンクを受け取ってください。メールを確認してから再度サインインしてください。",
+    "signup.accountType": "アカウントの種類",
+    "signup.tenant": "テナント",
+    "signup.tenantSelected": "テナント（選択中）",
+    "signup.landlord": "大家",
+    "signup.landlordSelected": "大家（選択中）",
+    "signup.landlordNote":
+      "大家を選択しても、管理者アクセスが自動的に付与されるわけではありません。",
     "qr.title": "QRコード",
     "qr.selectHouse": "物件を選択",
     "qr.change": "変更",
