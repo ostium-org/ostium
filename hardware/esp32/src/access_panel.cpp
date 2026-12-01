@@ -317,7 +317,9 @@ bool board::AccessPanel::begin()
     {
         sensor->set_hmirror(sensor, 1);
         sensor->set_vflip(sensor, 0);
-        sensor->set_sharpness(sensor, 0);
+        sensor->set_sharpness(sensor, 2);
+        sensor->set_contrast(sensor, 2);
+        sensor->set_brightness(sensor, -1);
     }
 
     // ----------------------------------------------

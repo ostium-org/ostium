@@ -79,13 +79,16 @@ namespace board
   } // namespace
   void GpioLockOutput::write(bool unlocked)
   {
-    // The level first, so the pin never drives the other level, even for an
-    // instant.
-    digitalWrite(pin_, unlocked == activeHigh_ ? HIGH : LOW);
-    // Then the output driver, on every write. If other setup code turned the
-    // driver off, the level would only reach the output latch, and the pin
-    // wouldn't switch.
+    const bool level = unlocked == activeHigh_;
+
+    digitalWrite(pin_, level ? HIGH : LOW);
     pinMode(pin_, OUTPUT);
+
+    Serial.printf(
+        "[LOCK] %s | GPIO %d = %s\n",
+        unlocked ? "UNLOCKED" : "LOCKED",
+        static_cast<int>(pin_),
+        level ? "HIGH" : "LOW");
   }
   bool EspOneShotTimer::begin()
   {
