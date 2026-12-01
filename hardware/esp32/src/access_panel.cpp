@@ -71,7 +71,7 @@ namespace board
         LiquidCrystal lcd(LCD_RS, LCD_EN, LCD_D4, LCD_D5, LCD_D6, LCD_D7);
 
         // Stage 11: match AccessPanel's DHT -> LCD -> QR reader construction order.
-        ESP32QRCodeReader reader(cameraPins, FRAMESIZE_QVGA);
+        ESP32QRCodeReader reader(cameraPins, FRAMESIZE_SVGA);
 
         // ==================================================
         // SOUND RMS CONFIGURATION
@@ -86,9 +86,9 @@ namespace board
         double soundDiagnosticSum = 0.0;
         uint32_t soundDiagnosticCount = 0;
         bool dhtLastReadValid = false;
+        bool dhtWarningActive = false;
         uint32_t dhtLastSuccessMs = 0;
 
-        // Stage 07: non-blocking sound accumulator, as in AccessPanel.
         uint32_t soundWindowStart = 0;
         uint32_t soundSampleCount = 0;
         double soundSum = 0.0;
@@ -104,7 +104,6 @@ namespace board
         const unsigned long SENSOR_INTERVAL_MS = 2000;
         const unsigned long DISPLAY_INTERVAL_MS = 500;
 
-        // Stage 09: timed LCD message state (access delays still blocking).
         bool messageActive = false;
         uint32_t messageUntil = 0;
 
@@ -209,8 +208,6 @@ namespace board
         // QR CODE PROCESSING
         // ==================================================
 
-        // Stage 15: separate queue-to-scan conversion from access decisions.
-        // Reuse the static decoder buffer.
         static QRCodeData &cameraDecodeBuffer()
         {
             static QRCodeData decode;
@@ -243,6 +240,28 @@ bool board::CameraScanSource::next(ostium::QrScan *scan)
         Serial.printf("[CAMERA] Decode valid: %s\n", decode.valid ? "YES" : "NO");
         Serial.printf("[CAMERA] Payload length: %u bytes\n",
                       static_cast<unsigned int>(decode.payloadLen));
+        // The invalid result contains a decoder error in the compatible reader.
+        // Print only recognized error strings, never arbitrary QR payloads.
+        if (!decode.valid)
+        {
+            static const char *const errors[] = {
+                "Invalid grid size", "Invalid version", "Format data ECC failure",
+                "ECC failure", "Unknown data type", "Data overflow", "Data underflow",
+                "Unknown error", "payload too long"};
+            const char *reason = "Unknown decoder error";
+            for (const char *error : errors)
+            {
+                const size_t len = strlen(error);
+                if (static_cast<size_t>(decode.payloadLen) == len &&
+                    len < sizeof(decode.payload) &&
+                    memcmp(decode.payload, error, len) == 0)
+                {
+                    reason = error;
+                    break;
+                }
+            }
+            Serial.printf("[CAMERA] Actual decoder error: %s\n", reason);
+        }
         if (ostium::scanFromCameraDecode(
                 decode.valid,
                 decode.payload,
@@ -263,14 +282,8 @@ bool board::AccessPanel::begin()
 {
     // Stage 14: remove the serial startup delay, as in the target main.cpp.
 
-    Serial.println();
-    Serial.println("==================================");
-    Serial.println("Ostium Core QR Access Control");
-    Serial.println("==================================");
-
-    Serial.printf(
-        "PSRAM: %s\n",
-        psramFound() ? "detected" : "NOT detected");
+    if (!psramFound())
+        Serial.println("[CAMERA] ERROR: PSRAM not detected");
 
     // Stage 30C: main.cpp owns lock output initialization.
 
@@ -278,8 +291,7 @@ bool board::AccessPanel::begin()
     // 1. Initialize camera.
     // ----------------------------------------------
 
-    Serial.println("Initializing QR camera...");
-
+    Serial.println("[CAMERA] Initializing QR camera...");
     reader.cameraConfig.fb_location = CAMERA_FB_IN_PSRAM;
     reader.cameraConfig.grab_mode = CAMERA_GRAB_WHEN_EMPTY;
 
@@ -303,24 +315,16 @@ bool board::AccessPanel::begin()
         sensor->set_vflip(sensor, 0);
     }
 
-    Serial.println("QR camera initialized.");
-
     // ----------------------------------------------
     // 2. Reassert LED output AFTER camera initialization.
     // ----------------------------------------------
-
-    Serial.println("LED is controlled by LockController.");
 
     // ----------------------------------------------
     // 3. Begin the globally constructed LCD AFTER LED initialization.
     // ----------------------------------------------
 
-    Serial.println("Using globally constructed LCD object.");
-
     lcd.begin(16, 2);
     showPanelMessage("Ostium Core", "Starting...");
-
-    Serial.println("LCD initialized.");
 
     // ----------------------------------------------
     // 4. Initialize sensors.
@@ -345,15 +349,13 @@ bool board::AccessPanel::begin()
     // 5. Start QR decoding task.
     // ----------------------------------------------
 
-    Serial.println("Starting QR decoder task.");
-
+    Serial.println("[CAMERA] Starting QR decoder task");
     reader.beginOnCore(1);
     initialized = true;
+    Serial.println("[CAMERA] Ready to scan");
 
     showPanelMessage("Ready to scan", "Show QR code");
 
-    Serial.println("Ostium Core started.");
-    Serial.println("Monitoring sensors and QR codes.");
     return true;
 }
 
@@ -389,13 +391,19 @@ void board::AccessPanel::update(uint32_t nowMs)
             currentTelemetry.temperature = newTemperature;
             currentTelemetry.humidity = newHumidity;
             dhtLastReadValid = true;
+            if (dhtWarningActive)
+                Serial.println("[SENSOR] DHT11 recovered");
+            dhtWarningActive = false;
             dhtLastSuccessMs = currentTime;
         }
         else
         {
             dhtLastReadValid = false;
-            Serial.println("Warning: DHT11 reading failed.");
+            if (!dhtWarningActive)
+                Serial.println("[SENSOR] DHT11 reading failed");
+            dhtWarningActive = true;
         }
+#ifdef OSTIUM_VERBOSE_LOGS
         Serial.println("========== ACCESS PANEL SENSORS ==========");
         if (dhtLastReadValid)
         {
@@ -418,6 +426,7 @@ void board::AccessPanel::update(uint32_t nowMs)
         Serial.printf("Sound Min:   %u ADC\n", static_cast<unsigned>(soundDiagnosticCount ? soundDiagnosticMin : 0));
         Serial.printf("Sound Max:   %u ADC\n", static_cast<unsigned>(soundDiagnosticMax));
         Serial.println("==========================================");
+#endif
         soundDiagnosticMin = 4095;
         soundDiagnosticMax = 0;
         soundDiagnosticSum = 0.0;
@@ -435,12 +444,14 @@ void board::AccessPanel::update(uint32_t nowMs)
         // Stage 07: currentTelemetry.soundRMS is maintained by updateSound().
         updateLCD();
 
+#ifdef OSTIUM_VERBOSE_LOGS
         Serial.print("Temperature: ");
         Serial.print(currentTelemetry.temperature);
         Serial.print(" C | Humidity: ");
         Serial.print(currentTelemetry.humidity);
         Serial.print(" % | Sound RMS: ");
         Serial.println(currentTelemetry.soundRMS, 1);
+#endif
     }
 }
 

@@ -1,4 +1,3 @@
-// Cumulative Ostium integration test. LED BENCH ONLY.
 #include <Arduino.h>
 #include <ostium_core.h>
 #include <string>
@@ -11,7 +10,7 @@
 #include "secrets.example.h"
 #endif
 
-// Same fallback as the production main.cpp.
+// Fallback
 #ifndef OSTIUM_UNIT_ID
 #define OSTIUM_UNIT_ID ""
 #endif
@@ -19,7 +18,6 @@
 #define OSTIUM_QR_PUBLIC_KEY ""
 #endif
 
-// Same bench GPIO and polarity as Stage 18.
 board::GpioLockOutput integrationLockOutput(14, true);
 board::EspOneShotTimer integrationRelockTimer;
 ostium::LockController lockController(integrationLockOutput, integrationRelockTimer, OSTIUM_UNLOCK_MS);
@@ -47,6 +45,8 @@ board::SerialScanSource serialScans(Serial, serialLog);
 static bool backendReady = false;
 static constexpr uint32_t kNetworkCheckIntervalMs = 60000;
 static uint32_t nextNetworkCheckMs = 0;
+static constexpr uint32_t kMinPollIntervalMs = 1000;
+static uint32_t nextCommandPollMs = 0;
 static ostium::QrSettings qrSettings()
 {
     ostium::QrSettings settings;
@@ -63,30 +63,27 @@ static ostium::QrSettings qrSettings()
 
 void setup()
 {
-    // Production-style initial locked output. LED bench only.
+    // Initial locked output
     lockController.begin();
 #ifdef OSTIUM_BENCH_TOOLS
     Serial.setRxBufferSize(OSTIUM_SERIAL_RX_BUFFER);
 #endif
     Serial.begin(115200);
-    Serial.println("[OSTIUM] Stage 36 - Optional bench serial scan input");
+    Serial.println("[OSTIUM] Stage 43 - SVGA at 8 MHz");
     if (!integrationRelockTimer.begin())
     {
         Serial.println("[TEST] Relock timer init failed; LED grants disabled");
     }
     // Run the production verifier self-test before accepting signed scans.
     qrAccess.begin(qrSettings());
-    serialLog.write("[TEST] Signed QR decisions enabled; use only test credentials");
     backendReady = backend.begin();
-    serialLog.write(backendReady ? "[TEST] Backend configuration OK (production polling)"
-                                 : "[TEST] Backend configuration failed");
+    serialLog.write(backendReady ? "[BACKEND] Configuration OK" : "[BACKEND] Configuration failed");
     wifi.begin();
     panelReady = accessPanel.begin();
-    serialLog.write(panelReady ? "[TEST] Access panel ready" : "[TEST] Access panel initialization failed");
+    serialLog.write(panelReady ? "[PANEL] Ready" : "[PANEL] Initialization failed");
     // Reassert locked output after camera/sensor initialization.
     lockController.lock();
     nextNetworkCheckMs = millis() + kNetworkCheckIntervalMs;
-    serialLog.write("[TEST] Board clock and logger ready");
 }
 
 static void pumpScans()
@@ -102,29 +99,52 @@ static void pumpScans()
 void loop()
 {
     const uint32_t nowMs = deviceClock.nowMs();
+
     serverClock.tick(nowMs);
     wifi.maintain(nowMs);
+
     if (panelReady)
     {
         accessPanel.update(nowMs);
         pumpScans();
     }
-    if (wifi.connected() && ostium::reached(nowMs, nextNetworkCheckMs))
+
+    if (wifi.connected() &&
+        ostium::reached(nowMs, nextNetworkCheckMs))
     {
+
+#ifdef OSTIUM_VERBOSE_LOGS
         serialLog.write("NET: periodic connectivity check starting");
+#endif
+
         wifi.checkInternet();
-        nextNetworkCheckMs = deviceClock.nowMs() + kNetworkCheckIntervalMs;
+        nextNetworkCheckMs =
+            deviceClock.nowMs() + kNetworkCheckIntervalMs;
     }
+
     if (backendReady && wifi.connected())
     {
-        if (scheduler.due(deviceClock.nowMs()))
+        const uint32_t pollNow = deviceClock.nowMs();
+
+        if (scheduler.due(pollNow) &&
+            ostium::reached(pollNow, nextCommandPollMs))
         {
-            // Real command execution: isolated test backend and LED only.
-            ostium::runPoll(backend, deviceClock, scheduler, processor, &serverClock);
-            // Process scans queued during a blocking poll before the report post.
+
+            ostium::runPoll(
+                backend,
+                deviceClock,
+                scheduler,
+                processor,
+                &serverClock);
+
+            nextCommandPollMs =
+                deviceClock.nowMs() + kMinPollIntervalMs;
+
             pumpScans();
         }
+
         reports.serviceOne(deviceClock);
     }
+
     delay(10);
 }

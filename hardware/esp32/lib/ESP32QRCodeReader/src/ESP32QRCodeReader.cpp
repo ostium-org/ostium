@@ -50,7 +50,7 @@ QRCodeReaderSetupErr ESP32QRCodeReader::setup()
   cameraConfig.pin_sscb_scl = pins.SIOC_GPIO_NUM;
   cameraConfig.pin_pwdn = pins.PWDN_GPIO_NUM;
   cameraConfig.pin_reset = pins.RESET_GPIO_NUM;
-  cameraConfig.xclk_freq_hz = 10000000;
+  cameraConfig.xclk_freq_hz = 8000000;
   cameraConfig.pixel_format = PIXFORMAT_GRAYSCALE;
 
   // cameraConfig.frame_size = FRAMESIZE_VGA;
