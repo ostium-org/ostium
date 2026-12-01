@@ -1,4 +1,5 @@
 #include <Arduino.h>
+#include <QrExperiment.h>
 #include <ostium_core.h>
 #include <string>
 #include "access_panel.h"
@@ -69,7 +70,7 @@ void setup()
     Serial.setRxBufferSize(OSTIUM_SERIAL_RX_BUFFER);
 #endif
     Serial.begin(115200);
-    Serial.println("[OSTIUM] Stage 44 - SVGA 8 MHz camera preview");
+    Serial.println("[OSTIUM] Stage " OSTIUM_QR_STRING(OSTIUM_QR_STAGE) " - QR experiment");
     if (!integrationRelockTimer.begin())
     {
         Serial.println("[TEST] Relock timer init failed; LED grants disabled");

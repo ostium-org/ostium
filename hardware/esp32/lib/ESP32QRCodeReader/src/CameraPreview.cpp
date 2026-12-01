@@ -1,4 +1,5 @@
 #include "CameraPreview.h"
+#include "QrExperiment.h"
 
 #ifdef OSTIUM_CAMERA_PREVIEW
 #include <Arduino.h>
@@ -13,7 +14,7 @@ namespace camera_preview
 {
     namespace
     {
-        constexpr size_t kCapacity = 800u * 600u;
+        constexpr size_t kCapacity = size_t(OSTIUM_QR_W) * OSTIUM_QR_H;
         constexpr uint16_t kPort = 8080;
         uint8_t *snapshot = nullptr;
         SemaphoreHandle_t guard = nullptr;
@@ -171,7 +172,7 @@ async function update(){
 
     void publish(const uint8_t *pixels, size_t len, size_t width, size_t height)
     {
-        if (!guard || !pixels || !width || !height || width > 800 || height > 600 || len != width * height || len > kCapacity)
+        if (!guard || !pixels || !width || !height || width > OSTIUM_QR_W || height > OSTIUM_QR_H || len != width * height || len > kCapacity)
             return;
         if (xSemaphoreTake(guard, 0) != pdTRUE)
             return;
