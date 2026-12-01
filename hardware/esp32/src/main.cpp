@@ -69,7 +69,7 @@ void setup()
     Serial.setRxBufferSize(OSTIUM_SERIAL_RX_BUFFER);
 #endif
     Serial.begin(115200);
-    Serial.println("[OSTIUM] Stage 43 - SVGA at 8 MHz");
+    Serial.println("[OSTIUM] Stage 44 - SVGA 8 MHz camera preview");
     if (!integrationRelockTimer.begin())
     {
         Serial.println("[TEST] Relock timer init failed; LED grants disabled");

@@ -10,6 +10,10 @@
 #include <math.h>
 #include <string.h>
 
+#ifdef OSTIUM_CAMERA_PREVIEW
+#include <CameraPreview.h>
+#endif
+
 namespace board
 {
     namespace
@@ -313,6 +317,7 @@ bool board::AccessPanel::begin()
     {
         sensor->set_hmirror(sensor, 1);
         sensor->set_vflip(sensor, 0);
+        sensor->set_sharpness(sensor, 0);
     }
 
     // ----------------------------------------------
@@ -349,6 +354,9 @@ bool board::AccessPanel::begin()
     // 5. Start QR decoding task.
     // ----------------------------------------------
 
+#ifdef OSTIUM_CAMERA_PREVIEW
+    camera_preview::begin();
+#endif
     Serial.println("[CAMERA] Starting QR decoder task");
     reader.beginOnCore(1);
     initialized = true;
