@@ -1,5 +1,5 @@
-import { useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useLocalSearchParams } from "expo-router";
+import { useEffect, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -7,33 +7,31 @@ import {
   StyleSheet,
   View,
   useWindowDimensions,
-} from 'react-native';
-import QRCode from 'react-native-qrcode-svg';
+} from "react-native";
+import QRCode from "react-native-qrcode-svg";
 import {
   SafeAreaView,
   useSafeAreaInsets,
-} from 'react-native-safe-area-context';
+} from "react-native-safe-area-context";
 
-import { Button } from '@/components/button';
-import { ScreenTransition } from '@/components/screen-transition';
-import { ThemedText } from '@/components/themed-text';
-import { ThemedView } from '@/components/themed-view';
-import {
-  BottomTabInset,
-  Spacing,
-  TopTabInset,
-} from '@/constants/theme';
-import { useHouses } from '@/hooks/use-houses';
-import { useRotatingQRCode } from '@/hooks/use-rotating-qr-code';
-import { useTheme } from '@/hooks/use-theme';
+import { Button } from "@/components/button";
+import { ScreenTransition } from "@/components/screen-transition";
+import { ThemedText } from "@/components/themed-text";
+import { ThemedView } from "@/components/themed-view";
+import { BottomTabInset, Spacing, TopTabInset } from "@/constants/theme";
+import { useHouses } from "@/hooks/use-houses";
+import { useRotatingQRCode } from "@/hooks/use-rotating-qr-code";
+import { useTheme } from "@/hooks/use-theme";
+import { useI18n } from "@/i18n/i18n";
 
 const MOBILE_BREAKPOINT = 768;
 const MAX_DESKTOP_QR_WIDTH = 400;
 const MAX_DESKTOP_CONTENT_WIDTH = 600;
 
 export default function QRCodeScreen() {
-  const { houseId: requestedHouseId } =
-    useLocalSearchParams<{ houseId?: string }>();
+  const { houseId: requestedHouseId } = useLocalSearchParams<{
+    houseId?: string;
+  }>();
 
   const {
     houses,
@@ -43,6 +41,7 @@ export default function QRCodeScreen() {
   } = useHouses();
 
   const theme = useTheme();
+  const { t, recordAction } = useI18n();
 
   const { width: windowWidth } = useWindowDimensions();
   const insets = useSafeAreaInsets();
@@ -58,39 +57,25 @@ export default function QRCodeScreen() {
 
   // Calculate available screen width directly.
   // No dependency on the parent container's onLayout.
-  const availableWidth = Math.max(
-    1,
-    windowWidth - insets.left - insets.right
-  );
+  const availableWidth = Math.max(1, windowWidth - insets.left - insets.right);
 
   const qrTotalWidth = Math.floor(
-    isMobile
-      ? availableWidth
-      : Math.min(MAX_DESKTOP_QR_WIDTH, availableWidth)
+    isMobile ? availableWidth : Math.min(MAX_DESKTOP_QR_WIDTH, availableWidth),
   );
 
   // Approximately 5% white border on each side.
   const qrQuietZone = Math.ceil(qrTotalWidth * 0.05);
 
-  const qrSize = Math.max(
-    1,
-    qrTotalWidth - 2 * qrQuietZone
-  );
+  const qrSize = Math.max(1, qrTotalWidth - 2 * qrQuietZone);
 
   const selectedHouseId =
     selection.requestedId === requestedHouseId
-      ? selection.selectedId ??
-      requestedHouseId ??
-      houses[0]?.id
-      : requestedHouseId ?? houses[0]?.id;
+      ? (selection.selectedId ?? requestedHouseId ?? houses[0]?.id)
+      : (requestedHouseId ?? houses[0]?.id);
 
-  const selectedHouse = houses.find(
-    (item) => item.id === selectedHouseId
-  );
+  const selectedHouse = houses.find((item) => item.id === selectedHouseId);
 
-  const house = requestedHouseId
-    ? selectedHouse
-    : selectedHouse ?? houses[0];
+  const house = requestedHouseId ? selectedHouse : (selectedHouse ?? houses[0]);
 
   const {
     code,
@@ -104,35 +89,35 @@ export default function QRCodeScreen() {
     returnToCode,
   } = useRotatingQRCode(house?.id);
 
+  // Record a "QR code issued" action once per house when a code first appears (not on every
+  // rotation). The ref tracks which house we've already logged for this mount.
+  const recordedHouseRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (code && house && recordedHouseRef.current !== house.id) {
+      recordedHouseRef.current = house.id;
+      recordAction("action.qrIssued", house.name);
+    }
+  }, [code, house, recordAction]);
+
   return (
     <ThemedView style={styles.page}>
-      <SafeAreaView
-        style={styles.safeArea}
-        edges={['top', 'left', 'right']}
-      >
+      <SafeAreaView style={styles.safeArea} edges={["top", "left", "right"]}>
         <ScreenTransition>
           {confirmation && house ? (
             <ScrollView
-              contentContainerStyle={[
-                styles.container,
-                styles.success,
-              ]}
+              contentContainerStyle={[styles.container, styles.success]}
             >
               <View
                 style={[
                   styles.successBadge,
                   {
-                    backgroundColor:
-                      theme.successBackground,
+                    backgroundColor: theme.successBackground,
                   },
                 ]}
                 accessible={false}
               >
                 <ThemedText
-                  style={[
-                    styles.checkmark,
-                    { color: theme.success },
-                  ]}
+                  style={[styles.checkmark, { color: theme.success }]}
                 >
                   ✓
                 </ThemedText>
@@ -143,24 +128,15 @@ export default function QRCodeScreen() {
                 accessibilityRole="alert"
                 style={styles.successCopy}
               >
-                <ThemedText
-                  type="title"
-                  style={styles.centered}
-                >
-                  Access granted
+                <ThemedText type="title" style={styles.centered}>
+                  {t("qr.accessGranted")}
                 </ThemedText>
 
-                <ThemedText
-                  type="subtitle"
-                  style={styles.centered}
-                >
+                <ThemedText type="subtitle" style={styles.centered}>
                   {house.name}
                 </ThemedText>
 
-                <ThemedText
-                  themeColor="textSecondary"
-                  style={styles.centered}
-                >
+                <ThemedText themeColor="textSecondary" style={styles.centered}>
                   {house.address}
                 </ThemedText>
 
@@ -169,17 +145,15 @@ export default function QRCodeScreen() {
                   themeColor="textSecondary"
                   style={styles.centered}
                 >
-                  Scan confirmed at{' '}
-                  {new Date(
-                    confirmation.occurredAt
-                  ).toLocaleTimeString()}
+                  {t("qr.scanConfirmed", {
+                    time: new Date(
+                      confirmation.occurredAt,
+                    ).toLocaleTimeString(),
+                  })}
                 </ThemedText>
               </View>
 
-              <Button
-                title="Back to QR code"
-                onPress={returnToCode}
-              />
+              <Button title={t("qr.backToCode")} onPress={returnToCode} />
             </ScrollView>
           ) : (
             <ScrollView
@@ -190,17 +164,12 @@ export default function QRCodeScreen() {
                 isMobile && styles.mobileContainer,
               ]}
             >
-              <ThemedText
-                type="title"
-                style={styles.centered}
-              >
-                QR CODE
+              <ThemedText type="title" style={styles.centered}>
+                {t("qr.title").toUpperCase()}
               </ThemedText>
 
               {housesLoading ? (
-                <ActivityIndicator
-                  accessibilityLabel="Loading houses"
-                />
+                <ActivityIndicator accessibilityLabel={t("qr.loadingHouses")} />
               ) : housesError ? (
                 <View
                   style={[
@@ -212,61 +181,43 @@ export default function QRCodeScreen() {
                     {housesError}
                   </ThemedText>
 
-                  <Button
-                    title="Retry houses"
-                    onPress={reloadHouses}
-                  />
+                  <Button title={t("qr.retryHouses")} onPress={reloadHouses} />
                 </View>
               ) : house ? (
                 <>
                   {/* House selector */}
                   <View
-                    style={[
-                      styles.selector,
-                      isMobile && styles.mobileControls,
-                    ]}
+                    style={[styles.selector, isMobile && styles.mobileControls]}
                   >
                     <ThemedText type="smallBold">
-                      SELECT HOUSE
+                      {t("qr.selectHouse").toUpperCase()}
                     </ThemedText>
 
                     <Pressable
                       accessibilityRole="button"
-                      accessibilityLabel={
-                        `Select house. Current house: ${house.name}`
-                      }
+                      accessibilityLabel={`${t("qr.selectHouse")}: ${house.name}`}
                       accessibilityState={{ expanded }}
-                      onPress={() =>
-                        setExpanded(!expanded)
-                      }
-                      onAccessibilityEscape={() =>
-                        setExpanded(false)
-                      }
+                      onPress={() => setExpanded(!expanded)}
+                      onAccessibilityEscape={() => setExpanded(false)}
                       style={[
                         styles.selectButton,
                         {
-                          backgroundColor:
-                            theme.backgroundElement,
+                          backgroundColor: theme.backgroundElement,
                         },
                       ]}
                     >
                       <View style={styles.houseLabel}>
-                        <ThemedText type="smallBold">
-                          {house.name}
-                        </ThemedText>
+                        <ThemedText type="smallBold">{house.name}</ThemedText>
 
-                        <ThemedText
-                          type="small"
-                          themeColor="textSecondary"
-                        >
+                        <ThemedText type="small" themeColor="textSecondary">
                           {house.address}
                         </ThemedText>
                       </View>
 
                       <ThemedText type="smallBold">
                         {expanded
-                          ? 'Close ▴'
-                          : 'Change ▾'}
+                          ? `${t("qr.close")} ▴`
+                          : `${t("qr.change")} ▾`}
                       </ThemedText>
                     </Pressable>
 
@@ -280,16 +231,12 @@ export default function QRCodeScreen() {
                             key={item.id}
                             accessibilityRole="button"
                             accessibilityState={{
-                              selected:
-                                item.id === house.id,
+                              selected: item.id === house.id,
                             }}
-                            accessibilityLabel={
-                              `${item.name}, ${item.address}`
-                            }
+                            accessibilityLabel={`${item.name}, ${item.address}`}
                             onPress={() => {
                               setSelection({
-                                requestedId:
-                                  requestedHouseId,
+                                requestedId: requestedHouseId,
                                 selectedId: item.id,
                               });
 
@@ -298,17 +245,12 @@ export default function QRCodeScreen() {
                             style={[
                               styles.option,
                               item.id === house.id && {
-                                backgroundColor:
-                                  theme.backgroundSelected,
+                                backgroundColor: theme.backgroundSelected,
                               },
                             ]}
                           >
-                            <View
-                              style={styles.houseLabel}
-                            >
-                              <ThemedText
-                                type="smallBold"
-                              >
+                            <View style={styles.houseLabel}>
+                              <ThemedText type="smallBold">
                                 {item.name}
                               </ThemedText>
 
@@ -320,9 +262,7 @@ export default function QRCodeScreen() {
                               </ThemedText>
                             </View>
 
-                            {item.id === house.id && (
-                              <ThemedText>✓</ThemedText>
-                            )}
+                            {item.id === house.id && <ThemedText>✓</ThemedText>}
                           </Pressable>
                         ))}
                       </ThemedView>
@@ -332,17 +272,11 @@ export default function QRCodeScreen() {
                   {/* QR code card */}
                   <ThemedView
                     type="backgroundElement"
-                    style={[
-                      styles.card,
-                      isMobile && styles.mobileCard,
-                    ]}
+                    style={[styles.card, isMobile && styles.mobileCard]}
                   >
                     <ThemedText
                       type="subtitle"
-                      style={[
-                        styles.centered,
-                        styles.cardText,
-                      ]}
+                      style={[styles.centered, styles.cardText]}
                     >
                       {house.name}
                     </ThemedText>
@@ -351,12 +285,7 @@ export default function QRCodeScreen() {
                     <View
                       accessible={Boolean(code)}
                       accessibilityLabel={
-                        code
-                          ? `${code.isDemo
-                            ? 'Demo QR code'
-                            : 'QR code'
-                          } for ${house.name}`
-                          : undefined
+                        code ? `${t("qr.codeLabel")} ${house.name}` : undefined
                       }
                       style={[
                         styles.qrBackground,
@@ -383,26 +312,18 @@ export default function QRCodeScreen() {
                           ecl="M"
                         />
                       ) : (
-                        <ActivityIndicator
-                          color="#000000"
-                        />
+                        <ActivityIndicator color="#000000" />
                       )}
                     </View>
 
                     {/* Credential countdown */}
                     {code && !error && (
-                      <ThemedText
-                        type="smallBold"
-                        style={styles.countdown}
-                      >
-                        Refreshes in{' '}
+                      <ThemedText type="smallBold" style={styles.countdown}>
+                        {t("qr.refreshesIn")}{" "}
                         {Math.floor(seconds / 60)
                           .toString()
-                          .padStart(2, '0')}
-                        :
-                        {(seconds % 60)
-                          .toString()
-                          .padStart(2, '0')}
+                          .padStart(2, "0")}
+                        :{(seconds % 60).toString().padStart(2, "0")}
                       </ThemedText>
                     )}
 
@@ -410,32 +331,17 @@ export default function QRCodeScreen() {
                       <ThemedText
                         type="small"
                         themeColor="textSecondary"
-                        style={[
-                          styles.centered,
-                          styles.cardText,
-                        ]}
+                        style={[styles.centered, styles.cardText]}
                       >
-                        {code.isDemo
-                          ? 'Demo code — door unlocking is not connected.'
-                          : 'Hold this code in front of the door camera.'}
+                        {code.isDemo ? t("qr.demoCode") : t("qr.holdCode")}
                       </ThemedText>
                     )}
                   </ThemedView>
 
                   {/* Refresh QR code button */}
-                  <View
-                    style={
-                      isMobile
-                        ? styles.mobileControls
-                        : undefined
-                    }
-                  >
+                  <View style={isMobile ? styles.mobileControls : undefined}>
                     <Button
-                      title={
-                        error
-                          ? 'Retry QR code'
-                          : 'Refresh QR code'
-                      }
+                      title={error ? t("qr.retry") : t("qr.refresh")}
                       onPress={refresh}
                       loading={loading}
                     />
@@ -458,7 +364,7 @@ export default function QRCodeScreen() {
                       </ThemedText>
 
                       <Button
-                        title="Retry confirmation"
+                        title={t("qr.retryConfirmation")}
                         variant="secondary"
                         onPress={retryConfirmation}
                       />
@@ -468,14 +374,11 @@ export default function QRCodeScreen() {
               ) : (
                 <ThemedText
                   themeColor="textSecondary"
-                  style={[
-                    styles.centered,
-                    styles.cardText,
-                  ]}
+                  style={[styles.centered, styles.cardText]}
                 >
                   {requestedHouseId
-                    ? 'This house is no longer available.'
-                    : 'No houses available.'}
+                    ? t("qr.houseUnavailable")
+                    : t("qr.noHouses")}
                 </ThemedText>
               )}
             </ScrollView>
@@ -489,18 +392,18 @@ export default function QRCodeScreen() {
 const styles = StyleSheet.create({
   page: {
     flex: 1,
-    width: '100%',
+    width: "100%",
   },
 
   safeArea: {
     flex: 1,
-    width: '100%',
-    alignSelf: 'center',
+    width: "100%",
+    alignSelf: "center",
   },
 
   scrollView: {
     flex: 1,
-    width: '100%',
+    width: "100%",
   },
 
   container: {
@@ -508,9 +411,9 @@ const styles = StyleSheet.create({
     paddingTop: TopTabInset + Spacing.four,
     paddingBottom: BottomTabInset + Spacing.four,
     gap: Spacing.four,
-    width: '100%',
+    width: "100%",
     maxWidth: 480,
-    alignSelf: 'center',
+    alignSelf: "center",
   },
 
   qrContainer: {
@@ -518,8 +421,8 @@ const styles = StyleSheet.create({
   },
 
   mobileContainer: {
-    width: '100%',
-    maxWidth: '100%',
+    width: "100%",
+    maxWidth: "100%",
     paddingHorizontal: 0,
   },
 
@@ -528,7 +431,7 @@ const styles = StyleSheet.create({
   },
 
   centered: {
-    textAlign: 'center',
+    textAlign: "center",
   },
 
   selector: {
@@ -536,8 +439,8 @@ const styles = StyleSheet.create({
   },
 
   selectButton: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: Spacing.three,
     padding: Spacing.three,
     borderRadius: Spacing.three,
@@ -551,26 +454,26 @@ const styles = StyleSheet.create({
 
   options: {
     borderRadius: Spacing.three,
-    overflow: 'hidden',
+    overflow: "hidden",
   },
 
   option: {
-    flexDirection: 'row',
-    alignItems: 'center',
+    flexDirection: "row",
+    alignItems: "center",
     gap: Spacing.two,
     padding: Spacing.three,
   },
 
   card: {
-    width: '100%',
-    alignItems: 'center',
+    width: "100%",
+    alignItems: "center",
     padding: Spacing.three,
     gap: Spacing.three,
     borderRadius: Spacing.four,
   },
 
   mobileCard: {
-    width: '100%',
+    width: "100%",
     paddingHorizontal: 0,
     borderRadius: 0,
   },
@@ -580,16 +483,16 @@ const styles = StyleSheet.create({
   },
 
   qrBackground: {
-    backgroundColor: '#FFFFFF',
-    alignSelf: 'center',
-    alignItems: 'center',
-    justifyContent: 'center',
+    backgroundColor: "#FFFFFF",
+    alignSelf: "center",
+    alignItems: "center",
+    justifyContent: "center",
     flexShrink: 0,
   },
 
   success: {
     flexGrow: 1,
-    justifyContent: 'center',
+    justifyContent: "center",
     paddingVertical: Spacing.six,
   },
 
@@ -601,9 +504,9 @@ const styles = StyleSheet.create({
     width: 112,
     height: 112,
     borderRadius: 56,
-    alignSelf: 'center',
-    alignItems: 'center',
-    justifyContent: 'center',
+    alignSelf: "center",
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   checkmark: {
@@ -612,12 +515,12 @@ const styles = StyleSheet.create({
   },
 
   countdown: {
-    fontVariant: ['tabular-nums'],
+    fontVariant: ["tabular-nums"],
   },
 
   error: {
-    color: '#000000',
-    textAlign: 'center',
+    color: "#000000",
+    textAlign: "center",
     padding: Spacing.three,
   },
 });
