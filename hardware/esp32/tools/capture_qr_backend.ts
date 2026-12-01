@@ -37,9 +37,7 @@ import {
   type Store,
   timestamp,
 } from "../../../backend/supabase/functions/_shared/api.ts";
-import golden from "../../../backend/supabase/tests/python_compatibility.json" with {
-  type: "json",
-};
+import golden from "../../../backend/supabase/tests/python_compatibility.json" with { type: "json" };
 
 const USER = "11111111-1111-4111-8111-111111111111";
 const UNIT = "22222222-2222-4222-8222-222222222222";
@@ -74,7 +72,8 @@ const VECTOR = new URL(
   "../lib/ostium_core/src/qr_test_vector.h",
   import.meta.url,
 );
-const WRITE_COMMAND = "deno run --check --allow-read " +
+const WRITE_COMMAND =
+  "deno run --check --allow-read " +
   "--allow-write=hardware/esp32/test/test_core,hardware/esp32/lib/ostium_core/src " +
   "hardware/esp32/tools/capture_qr_backend.ts";
 
@@ -92,22 +91,29 @@ interface Capture {
 class Memory implements Store {
   roleName = "manager";
   tables: Record<string, Row[]> = {
-    devices: [{
-      id: DEVICE,
-      device_key: DEVICE_KEY,
-      status: "active",
-      unit_id: UNIT,
-      credential_hash: golden.device_hash,
-    }],
-    units: [{ id: UNIT, is_active: true }, { id: OTHER_UNIT, is_active: true }],
-    access_grants: [{
-      id: GRANT,
-      unit_id: UNIT,
-      grantee_id: USER,
-      is_active: true,
-      valid_from: stamp(T0 - 3600n * SECOND),
-      valid_until: stamp(GRANT_ENDS),
-    }],
+    devices: [
+      {
+        id: DEVICE,
+        device_key: DEVICE_KEY,
+        status: "active",
+        unit_id: UNIT,
+        credential_hash: golden.device_hash,
+      },
+    ],
+    units: [
+      { id: UNIT, is_active: true },
+      { id: OTHER_UNIT, is_active: true },
+    ],
+    access_grants: [
+      {
+        id: GRANT,
+        unit_id: UNIT,
+        grantee_id: USER,
+        is_active: true,
+        valid_from: stamp(T0 - 3600n * SECOND),
+        valid_until: stamp(GRANT_ENDS),
+      },
+    ],
     credentials: [],
     access_events: [],
   };
@@ -124,9 +130,10 @@ class Memory implements Store {
   }
 
   rows(table: string, filters: Record<string, string>): Promise<Row[]> {
-    const source = table === "profiles"
-      ? [{ id: USER, role: this.roleName, is_active: true }]
-      : this.tables[table];
+    const source =
+      table === "profiles"
+        ? [{ id: USER, role: this.roleName, is_active: true }]
+        : this.tables[table];
     if (!source) throw new Error(`unknown table ${table}`);
     return Promise.resolve(
       structuredClone(
@@ -136,11 +143,10 @@ class Memory implements Store {
               throw new Error(`unsupported filter ${key}=${expected}`);
             }
             const [column, field] = key.split("->>");
-            const value = field === undefined
-              ? row[column]
-              : row[column]?.[field];
+            const value =
+              field === undefined ? row[column] : row[column]?.[field];
             return String(value) === expected.slice(3);
-          })
+          }),
         ),
       ),
     );
@@ -151,6 +157,28 @@ class Memory implements Store {
       return Promise.reject(new ApiError(409, "Duplicate."));
     }
     this.tables[table].push(structuredClone(row));
+    return Promise.resolve();
+  }
+
+  update(
+    table: string,
+    filters: Record<string, string>,
+    row: Row,
+  ): Promise<void> {
+    const source = this.tables[table];
+    if (!source) return Promise.reject(new Error(`unknown table ${table}`));
+    const matches = source.filter((existing) =>
+      Object.entries(filters).every(([key, expected]) => {
+        if (!expected.startsWith("eq.")) {
+          throw new Error(`unsupported filter ${key}=${expected}`);
+        }
+        return String(existing[key]) === expected.slice(3);
+      }),
+    );
+    if (!matches.length) {
+      return Promise.reject(new ApiError(404, "No matching row."));
+    }
+    for (const target of matches) Object.assign(target, structuredClone(row));
     return Promise.resolve();
   }
 }
@@ -257,10 +285,10 @@ const ARDUINOJSON_PINS = [
 // set bit of a negative exponent: 1e-1, 1e-2, 1e-4, and 1e-8, from the bit
 // patterns in ArduinoJson/Numbers/FloatTraits.hpp.
 const NEGATIVE_POWERS_OF_TEN = [
-  0x3FB999999999999An,
-  0x3F847AE147AE147Bn,
-  0x3F1A36E2EB1C432Dn,
-  0x3E45798EE2308C3An,
+  0x3fb999999999999an,
+  0x3f847ae147ae147bn,
+  0x3f1a36e2eb1c432dn,
+  0x3e45798ee2308c3an,
 ].map(float64);
 const MANTISSA_MAX = (1n << 52n) - 1n; // FloatTraits<double>::mantissa_max
 
@@ -368,9 +396,10 @@ async function tokenFacts(
 
 // The fixture's TEST ONLY key: its seed, and its public key, checked against
 // the fixture's public_key.
-async function fixtureKey(): Promise<
-  { seedHex: string; publicKey: CryptoKey }
-> {
+async function fixtureKey(): Promise<{
+  seedHex: string;
+  publicKey: CryptoKey;
+}> {
   const der = Uint8Array.from(
     atob(golden.private_key.replace(/-----[A-Z ]+-----|\s/g, "")),
     (c) => c.charCodeAt(0),
@@ -495,9 +524,14 @@ async function capture(): Promise<Captured> {
   const user = createHandler("user", store, settings, () => clock.now);
   const device = createHandler("device", store, settings, () => clock.now);
   const captures = new Map<string, Capture>();
-  const call = recorder(user, device, (at) => {
-    clock.now = at;
-  }, captures);
+  const call = recorder(
+    user,
+    device,
+    (at) => {
+      clock.now = at;
+    },
+    captures,
+  );
 
   // Issues a credential at T0 and returns its token.
   const issue = async (name: string, unit: string): Promise<string> => {
@@ -682,12 +716,17 @@ async function captureProduction(
   const device = createHandler("device", store, settings);
   const captures = new Map<string, Capture>();
   let nowMs = 0;
-  const call = recorder(user, device, (at) => {
-    if (at % MILLISECOND !== 0n) {
-      throw new Error(`${stamp(at)} isn't a whole millisecond`);
-    }
-    nowMs = Number(at / MILLISECOND);
-  }, captures);
+  const call = recorder(
+    user,
+    device,
+    (at) => {
+      if (at % MILLISECOND !== 0n) {
+        throw new Error(`${stamp(at)} isn't a whole millisecond`);
+      }
+      nowMs = Number(at / MILLISECOND);
+    },
+    captures,
+  );
   const ms = (text: string) => timestamp(text) / MILLISECOND;
 
   const realNow = Date.now;
@@ -697,8 +736,8 @@ async function captureProduction(
     const issue = async (name: string, at: bigint) => {
       const path = `/houses/${UNIT}/qr-credentials`;
       const issued = JSON.parse((await call(name, 201, at, "POST", path)).body);
-      const row = store.tables.credentials.find((r) =>
-        r.id === issued.credential_id
+      const row = store.tables.credentials.find(
+        (r) => r.id === issued.credential_id,
       );
       if (!row || row.expires_at !== issued.expires_at) {
         throw new Error(`${name}: the stored credential doesn't match`);
@@ -792,8 +831,8 @@ async function captureProduction(
       "GET",
       COMMANDS,
     );
-    const lateReportAt = timestamp(JSON.parse(pollLate.body).server_time) +
-      SECOND;
+    const lateReportAt =
+      timestamp(JSON.parse(pollLate.body).server_time) + SECOND;
     await call(
       "kQrProdGrantedLatest",
       200,
@@ -848,9 +887,9 @@ async function checkArduinoJsonPins(): Promise<void> {
     const text = await Deno.readTextFile(new URL(path, import.meta.url));
     const specs = path.endsWith(".json")
       ? [JSON.parse(text).dependencies?.["bblanchon/ArduinoJson"]]
-      : [...text.matchAll(/bblanchon\/ArduinoJson\s*@\s*(\S+)/g)].map((m) =>
-        m[1]
-      );
+      : [...text.matchAll(/bblanchon\/ArduinoJson\s*@\s*(\S+)/g)].map(
+          (m) => m[1],
+        );
     if (!specs.length || specs.some((spec) => spec !== ARDUINOJSON_VERSION)) {
       throw new Error(
         `hardware/esp32/${path.slice(3)} must pin ArduinoJson to exactly ` +
@@ -912,21 +951,21 @@ function responsesHeader(
     `constexpr const char* kUnitId = ${plain(UNIT)};`,
     `constexpr const char* kOtherUnitId = ${plain(OTHER_UNIT)};`,
     `constexpr const char* kDeviceKey = ${plain(DEVICE_KEY)};`,
-    `constexpr const char* kCredentialId = ${
-      plain(facts.issued.credentialId)
-    };`,
-    `constexpr const char* kOtherUnitCredentialId = ${
-      plain(facts.otherUnit.credentialId)
-    };`,
-    `constexpr const char* kCappedCredentialId = ${
-      plain(facts.capped.credentialId)
-    };`,
+    `constexpr const char* kCredentialId = ${plain(
+      facts.issued.credentialId,
+    )};`,
+    `constexpr const char* kOtherUnitCredentialId = ${plain(
+      facts.otherUnit.credentialId,
+    )};`,
+    `constexpr const char* kCappedCredentialId = ${plain(
+      facts.capped.credentialId,
+    )};`,
     "",
     "// The tokens from kQrIssued, kQrOtherUnitIssued, and kQrCappedIssued.",
     `constexpr const char* kIssuedToken = ${plain(captured.issuedToken)};`,
-    `constexpr const char* kOtherUnitToken = ${
-      plain(captured.otherUnitToken)
-    };`,
+    `constexpr const char* kOtherUnitToken = ${plain(
+      captured.otherUnitToken,
+    )};`,
     `constexpr const char* kCappedToken = ${plain(captured.cappedToken)};`,
     "",
     "// Q6 values, computed exactly from the signed claim text:",
@@ -951,23 +990,23 @@ function responsesHeader(
     "// kQrProdGrantedLatest the second one's at the latest, expMs - 502 ms, from",
     "// a 0 ms round trip. kQrProdSecondGrantedEarliest is the second one's",
     "// earliest, 1 ms after issued_at, under its own event ID.",
-    `constexpr const char* kProdCredentialId = ${
-      plain(production.facts.credentialId)
-    };`,
-    `constexpr const char* kProdSecondCredentialId = ${
-      plain(production.secondFacts.credentialId)
-    };`,
+    `constexpr const char* kProdCredentialId = ${plain(
+      production.facts.credentialId,
+    )};`,
+    `constexpr const char* kProdSecondCredentialId = ${plain(
+      production.secondFacts.credentialId,
+    )};`,
     `constexpr const char* kProdToken = ${plain(production.token)};`,
-    `constexpr const char* kProdSecondToken = ${
-      plain(production.secondToken)
-    };`,
+    `constexpr const char* kProdSecondToken = ${plain(
+      production.secondToken,
+    )};`,
     "",
     "// The issued_at the backend stored for each one. The issue response has",
     "// only expires_at.",
     `constexpr const char* kProdIssuedAt = ${plain(production.issuedAt)};`,
-    `constexpr const char* kProdSecondIssuedAt = ${
-      plain(production.secondIssuedAt)
-    };`,
+    `constexpr const char* kProdSecondIssuedAt = ${plain(
+      production.secondIssuedAt,
+    )};`,
     "",
     "// Q6 values in the firmware's IEEE double arithmetic: ArduinoJson's parse",
     "// of the signed claim text, then ceil(x * 1000) + 1 and floor(x * 1000) - 1.",
@@ -1008,9 +1047,9 @@ function vectorHeader(facts: TokenFacts): string {
     `constexpr const char* kTestOnlyQrPublicKey = ${plain(golden.public_key)};`,
     `constexpr const char* kQrSelfTestKeyId = ${plain(facts.keyId)};`,
     `constexpr const char* kQrSelfTestToken = ${plain(golden.python_jwt)};`,
-    `constexpr const char* kQrSelfTestCredentialId = ${
-      plain(facts.credentialId)
-    };`,
+    `constexpr const char* kQrSelfTestCredentialId = ${plain(
+      facts.credentialId,
+    )};`,
     `constexpr const char* kQrSelfTestUnitId = ${plain(facts.unitId)};`,
     `constexpr int64_t kQrSelfTestIssuedAtMs = ${facts.iatMs}LL;`,
     `constexpr int64_t kQrSelfTestExpiresAtMs = ${facts.expMs}LL;`,
