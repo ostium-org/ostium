@@ -152,6 +152,60 @@ jobs:
           path: reports/frontend-tests.xml
           if-no-files-found: ignore
 
+  #added this so main can prepare the Pages build while the CI tests run.
+  pages-build:
+    needs: frontend-build
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+    defaults:
+      run:
+        working-directory: application
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: application/package-lock.json
+      - uses: actions/configure-pages@v5
+        id: pages
+      - run: npm ci
+      - name: Export Expo web app
+        env:
+          OSTIUM_WEB_BASE_PATH: ${{ steps.pages.outputs.base_path }}
+          EXPO_PUBLIC_SUPABASE_URL: ${{ vars.EXPO_PUBLIC_SUPABASE_URL }}
+          EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY: ${{ vars.EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY }}
+        run: |
+          if [[ -z "$EXPO_PUBLIC_SUPABASE_URL" || -z "$EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY" ]]; then
+            echo "::error::Set the public Supabase URL and publishable key in GitHub Actions repository variables."
+            exit 1
+          fi
+          npx expo export --platform web
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: application/dist
+
+  #added this here because auto-merge dispatches CI on main explicitly.
+  pages-deploy:
+    needs: [pages-build, firmware-test, backend-test, frontend-test]
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+
   # Merge: runs only after every test job passes, in a pull request into main
   # from a branch of this repository that isn't a draft.
 

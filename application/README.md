@@ -35,15 +35,18 @@ Real failures never fall back to demo data.
 
 ## Publish to GitHub Pages
 
-From `application/`, build with the public Supabase settings described above and publish
-the export to the `gh-pages` branch:
+GitHub Actions publishes the web app to https://ostium-org.github.io/ostium/ after
+CI passes on `main`. In the repository's **Settings → Pages**, use **GitHub Actions**
+as the source. The workflow reads `EXPO_PUBLIC_SUPABASE_URL` and
+`EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` from the repository's Actions variables.
+Use a publishable or legacy anon key because the web bundle is public.
+
+To preview the production export locally, run this from `application/`:
 
 ```sh
 OSTIUM_WEB_BASE_PATH=/ostium npx expo export --platform web
-npx gh-pages --nojekyll --dotfiles -d dist
 ```
 
-The repository serves the root of `gh-pages` at https://ostium-org.github.io/ostium/.
 The web house links use an exported details page with the house ID in the query string
 so they work when refreshed. Supabase Edge Functions are deployed separately.
 
