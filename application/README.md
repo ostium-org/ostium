@@ -33,6 +33,20 @@ physical reader reporting is a separate firmware integration.
 Explicit demo mode requires an empty Supabase URL and `EXPO_PUBLIC_MOCK_API=true`.
 Real failures never fall back to demo data.
 
+## Publish to GitHub Pages
+
+From `application/`, build with the public Supabase settings described above and publish
+the export to the `gh-pages` branch:
+
+```sh
+OSTIUM_WEB_BASE_PATH=/ostium npx expo export --platform web
+npx gh-pages --nojekyll --dotfiles -d dist
+```
+
+The repository serves the root of `gh-pages` at https://ostium-org.github.io/ostium/.
+The web house links use an exported details page with the house ID in the query string
+so they work when refreshed. Supabase Edge Functions are deployed separately.
+
 ## Houses
 
 House lists, details, and the QR selector load active units from Supabase using
