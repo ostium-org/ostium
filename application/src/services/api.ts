@@ -38,12 +38,14 @@ export type ApiErrorKind =
 export class ApiError extends Error {
   readonly kind: ApiErrorKind;
   readonly status?: number;
+  readonly detail?: string;
 
-  constructor(kind: ApiErrorKind, message: string, status?: number) {
+  constructor(kind: ApiErrorKind, message: string, status?: number, detail?: string) {
     super(message);
     this.name = "ApiError";
     this.kind = kind;
     this.status = status;
+    this.detail = detail;
   }
 }
 
@@ -261,6 +263,19 @@ export async function request<T = unknown>(
   }
   if (status === 429)
     throw new ApiError("rate-limited", "Too many requests.", status);
+  if (status === 404) {
+    //added this so callers can distinguish a missing route from a missing record.
+    let detail: string | undefined;
+    try {
+      const data: unknown = JSON.parse(text);
+      if (data && typeof data === "object" && "detail" in data && typeof data.detail === "string") {
+        detail = data.detail;
+      }
+    } catch {
+      //gateways can send an empty or non-JSON 404.
+    }
+    throw new ApiError("request-failed", "Request failed (404).", status, detail);
+  }
   if (status >= 500) {
     //added this so setup failures explain the problem without exposing raw server details.
     const messages: Record<string, string> = {

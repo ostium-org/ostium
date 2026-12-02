@@ -4,6 +4,7 @@ import { ActivityIndicator, Pressable, ScrollView, StyleSheet, TextInput, View }
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/button';
+import { DoorControls } from '@/components/door-controls';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { useAuth } from '@/hooks/auth';
@@ -96,13 +97,16 @@ export default function HouseDetailsScreen() {
                 <ThemedText themeColor="textSecondary">{house.address}</ThemedText>
               </View>
 
-              <Button
-                title={`Unlock ${house.name}`}
-                onPress={() => router.push({
-                  pathname: '/qr-code',
-                  params: { houseId: house.id },
-                })}
-              />
+              <View style={styles.unlockActions}>
+                <Button
+                  title={`Unlock ${house.name}`}
+                  onPress={() => router.push({
+                    pathname: '/qr-code',
+                    params: { houseId: house.id },
+                  })}
+                />
+                {user?.role === 'admin' && <DoorControls key={house.id} houseId={house.id} demo={demo} />}
+              </View>
 
               <View style={styles.section}>
                 <ThemedText type="subtitle">Property status</ThemedText>
@@ -220,6 +224,9 @@ const styles = StyleSheet.create({
   },
   heading: {
     gap: Spacing.one,
+  },
+  unlockActions: {
+    gap: Spacing.two,
   },
   demoNotice: {
     borderRadius: Spacing.two,

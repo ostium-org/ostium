@@ -266,6 +266,43 @@ Deno.test("command validation and device statuses", async () => {
   equal((await f.call("device", "/devices/front/commands")).status, 200);
 });
 
+Deno.test("house door controls require an admin and a door on the active house", async () => {
+  const f = fixture();
+  const path = `/houses/${UNIT}/doors/${DEVICE}/commands`;
+  const send = (action: string) => f.call("user", path, { action });
+
+  for (const role of ["tenant", "manager"]) {
+    f.store.roleName = role;
+    equal((await send("unlock")).status, 403);
+  }
+  f.store.roleName = "admin";
+  equal((await send("open")).status, 422);
+
+  //added this to cover a stale door selection after a door is moved to another house.
+  f.store.tables.devices[0].unit_id = crypto.randomUUID();
+  equal((await send("unlock")).status, 404);
+  f.store.tables.devices[0].unit_id = UNIT;
+  f.store.tables.units[0].is_active = false;
+  equal((await send("unlock")).status, 404);
+  f.store.tables.units[0].is_active = true;
+  f.store.tables.devices[0].status = "disabled";
+  equal((await send("unlock")).status, 409);
+  equal(f.store.tables.access_events, []);
+
+  f.store.tables.devices[0].status = "active";
+  const commands = [];
+  for (const action of ["lock", "unlock"]) {
+    const result = await send(action);
+    equal(result.status, 201);
+    const command = await result.json();
+    equal(command.action, action);
+    equal(command.door_id, "front");
+    commands.push(command.command_id);
+  }
+  const polled = (await f.poll()).commands as Row[];
+  equal(polled.map((command) => command.command_id).sort(), commands.sort());
+});
+
 Deno.test(
   "device credentials, device isolation and event ID scope",
   async () => {
