@@ -148,6 +148,14 @@ describe('Edge Function transport', () => {
     respond({}, Number(status));
     await expect(request('/api/v1/test')).rejects.toMatchObject({ kind, status });
   });
+  test.each(['Unknown endpoint.', 'Door not found on an active house.'])('preserves structured 404 detail %s', async detail => {
+    respond({ detail }, 404);
+    await expect(request('/api/v1/test')).rejects.toMatchObject({ status: 404, detail });
+  });
+  test('handles a gateway returning a non-JSON 404', async () => {
+    globalThis.fetch = vi.fn(async () => new Response('<h1>Not found</h1>', { status: 404 })) as unknown as typeof fetch;
+    await expect(request('/api/v1/test')).rejects.toMatchObject({ status: 404, detail: undefined });
+  });
   test('clears the local session after an authenticated 401', async () => {
     respond({}, 401);
     await expect(request('/api/v1/test')).rejects.toMatchObject({ kind: 'unauthorized' });

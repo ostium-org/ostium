@@ -44,6 +44,7 @@ mode requires an empty Supabase URL and `EXPO_PUBLIC_MOCK_API=true`.
 | Function     | Routes                                                              |
 | ------------ | ------------------------------------------------------------------- |
 | `ostium-api` | `POST /api/v1/doors/{door_id}/commands`                             |
+| `ostium-api` | `POST /api/v1/houses/{houseId}/doors/{deviceId}/commands`            |
 | `ostium-api` | `POST /api/v1/houses/{houseId}/qr-credentials`                      |
 | `ostium-api` | `GET /api/v1/houses/{houseId}/qr-credentials/{credentialId}/status` |
 | `ostium-api` | `POST /api/v1/auth/users/{user_id}/role`                            |
@@ -94,6 +95,19 @@ not touch Supabase. From `application/`, run `npm test`, `npm run test:typecheck
 `npx tsc --noEmit`, and `npm run lint`. Existing unrelated frontend lint failures
 remain outside this change. Physical QR reader firmware and live membership
 administration remain separate work.
+
+## Manual door controls report a missing route
+
+The admin controls use the house-scoped command route. If the response is
+`404 Unknown endpoint.`, deploy the updated user function to the same project
+the app uses:
+
+```sh
+npx supabase functions deploy ostium-api --workdir backend --project-ref YOUR_PROJECT_REF --use-api
+```
+
+A `404 Door not found on an active house.` means the door is no longer linked
+to the selected active house. Check the device's `unit_id` and reopen the controls.
 
 ## QR screen shows a server error for every house
 

@@ -56,7 +56,8 @@ export default function HomeScreen() {
                   large={isSingle}
                   onPress={(house) =>
                     router.push({
-                      pathname: "/houses/[id]",
+                      //added this so refreshing a house on Pages loads an exported HTML page.
+                      pathname: Platform.OS === "web" ? "/houses/details" : "/houses/[id]",
                       params: { id: house.id },
                     })
                   }

@@ -307,6 +307,34 @@ export function createHandler(
     keyId: "ostium-qr-1",
     ...options,
   };
+  //added this so both command routes use the same queue and expiry.
+  async function queueDoorCommand(
+    target: Row,
+    userId: string,
+    requestedAction: "lock" | "unlock",
+  ) {
+    if (!["active", "offline"].includes(target.status)) {
+      throw new ApiError(409, "Door device is not active or offline.");
+    }
+    const issued = now();
+    const command = {
+      command_id: crypto.randomUUID(),
+      action: requestedAction,
+      door_id: target.device_key,
+      issued_at: stamp(issued),
+      expires_at: stamp(issued + 10000000n),
+    };
+    await store.insert("access_events", {
+      id: command.command_id,
+      device_id: target.id,
+      unit_id: target.unit_id ?? null,
+      user_id: userId,
+      event_type: "config_sync",
+      occurred_at: command.issued_at,
+      metadata: { kind: "door_command", ...command },
+    });
+    return command;
+  }
   return async (request) => {
     const headers = new Headers({
       "Content-Type": "application/json",
@@ -355,27 +383,37 @@ export function createHandler(
           });
           const target = rows[0];
           if (!target) throw new ApiError(404, "Unknown door.");
-          if (!["active", "offline"].includes(target.status)) {
-            throw new ApiError(409, "Door device is not active or offline.");
+          return response(
+            await queueDoorCommand(target, user.id, input.action),
+            201,
+          );
+        }
+        if (
+          (match = /^\/api\/v1\/houses\/([^/]+)\/doors\/([^/]+)\/commands$/
+            .exec(route)) && request.method === "POST"
+        ) {
+          //added this so the app can only command a door linked to the selected house.
+          if (user.role !== "admin") {
+            throw new ApiError(403, "Admin access required.");
           }
-          const issued = now();
-          const command = {
-            command_id: crypto.randomUUID(),
-            action: input.action,
-            door_id: door,
-            issued_at: stamp(issued),
-            expires_at: stamp(issued + 10000000n),
-          };
-          await store.insert("access_events", {
-            id: command.command_id,
-            device_id: target.id,
-            unit_id: target.unit_id ?? null,
-            user_id: user.id,
-            event_type: "config_sync",
-            occurred_at: command.issued_at,
-            metadata: { kind: "door_command", ...command },
-          });
-          return response(command, 201);
+          const unitId = uuid(match[1]);
+          const deviceId = uuid(match[2]);
+          const input = await body(request, ["action"]);
+          action(input.action);
+          const [units, devices] = await Promise.all([
+            store.rows("units", { id: `eq.${unitId}`, is_active: "eq.true" }),
+            store.rows("devices", {
+              id: `eq.${deviceId}`,
+              unit_id: `eq.${unitId}`,
+            }),
+          ]);
+          if (!units.length || !devices.length) {
+            throw new ApiError(404, "Door not found on an active house.");
+          }
+          return response(
+            await queueDoorCommand(devices[0], user.id, input.action),
+            201,
+          );
         }
         if (
           (match = /^\/api\/v1\/houses\/([^/]+)\/qr-credentials$/.exec(
